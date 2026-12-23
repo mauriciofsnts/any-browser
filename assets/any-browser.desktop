@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Any Browser
+GenericName=Cliente S3
+Comment=Navegue, envie e baixe arquivos do Amazon S3 e serviços compatíveis
+Exec=any-browser
+Icon=any-browser
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=S3;MinIO;R2;bucket;cloud;storage;
+StartupWMClass=any-browser

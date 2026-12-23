@@ -1,0 +1,28 @@
+# Rust build output
+/target/
+**/*.rs.bk
+*.pdb
+
+# Leftovers from interrupted downloads and atomic writes
+*.part
+*.tmp
+
+# Local secrets and environment
+.env
+.env.*
+!.env.example
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
+
+# Operating systems
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local tooling
+.claude/settings.local.json
