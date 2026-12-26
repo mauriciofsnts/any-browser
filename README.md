@@ -91,7 +91,44 @@ dezenas de milhares de arquivos sem travar.
 
 ## Instalação
 
-Ainda não há pacotes prontos; por enquanto, compile a partir do código.
+Baixe o pacote do seu sistema na
+[última versão](https://github.com/mauriciofsnts/any-browser/releases/latest):
+
+| Sistema | Pacote |
+| --- | --- |
+| Fedora, RHEL/AlmaLinux 9+ | `any-browser-linux-x86_64.rpm` |
+| Ubuntu 22.04+, Debian 12+ | `any-browser-linux-x86_64.deb` |
+| Outras distribuições (glibc 2.34+) | `any-browser-linux-x86_64.tar.gz` |
+| Windows 10 e 11 | `any-browser-windows-x86_64-setup.exe` |
+| macOS 11+ (Apple Silicon e Intel) | `any-browser-macos-universal.dmg` |
+
+No Linux em ARM, troque `x86_64` por `aarch64`.
+
+**Fedora, RHEL e AlmaLinux**
+
+```sh
+sudo dnf install https://github.com/mauriciofsnts/any-browser/releases/latest/download/any-browser-linux-x86_64.rpm
+```
+
+**Ubuntu e Debian**
+
+```sh
+curl -fLo /tmp/any-browser.deb https://github.com/mauriciofsnts/any-browser/releases/latest/download/any-browser-linux-x86_64.deb
+sudo apt install /tmp/any-browser.deb
+```
+
+**Windows e macOS**
+
+Os pacotes ainda não têm assinatura digital paga, então o sistema avisa na
+primeira abertura:
+
+- Windows: no aviso do SmartScreen, clique em "Mais informações" e "Executar assim mesmo".
+- macOS: arraste o app para Aplicativos, tente abrir uma vez e depois libere em
+  Ajustes do Sistema → Privacidade e Segurança → "Abrir Mesmo Assim".
+
+Para atualizar, instale a versão nova por cima.
+
+## Compilar do código
 
 ### Requisitos
 
@@ -129,7 +166,7 @@ Os diálogos de abrir e salvar usam o XDG Desktop Portal
 ### Compilar e rodar
 
 ```sh
-git clone <url-do-repositório> any-browser
+git clone https://github.com/mauriciofsnts/any-browser.git
 cd any-browser
 cargo build --release
 ./target/release/any-browser
@@ -243,6 +280,24 @@ ANYBROWSER_SCREENSHOT=tela.png ./target/debug/any-browser
 | `ANYBROWSER_DEMO_SEARCH` | texto a buscar no bucket inteiro |
 | `ANYBROWSER_DEMO_PREFIX` | pasta a abrir dentro do bucket |
 | `ANYBROWSER_THEME` | `light`, `dark` |
+
+### Publicar uma versão
+
+Atualize `version` no `Cargo.toml` (e o `Cargo.lock`, com `cargo check`), faça o
+commit e envie uma tag com o mesmo número:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+O workflow `Release` gera os pacotes de Linux, Windows e macOS e publica a
+release. Para só testar os pacotes, rode o workflow à mão na aba Actions. Os
+scripts ficam em `packaging/`; os pacotes de Linux também saem localmente:
+
+```sh
+podman run --rm -v "$PWD:/src:Z" -w /src almalinux:9 packaging/linux.sh
+```
 
 ## Créditos
 

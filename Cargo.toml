@@ -31,3 +31,50 @@ lto = "thin"
 codegen-units = 1
 strip = true
 opt-level = 3
+
+[package.metadata.deb]
+maintainer = "Mauricio Ferraz"
+section = "net"
+priority = "optional"
+# egui opens most of these with dlopen, so they cannot be detected automatically.
+depends = "libc6 (>= 2.34), libgcc-s1, libegl1, libgl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2"
+recommends = "xdg-desktop-portal, gnome-keyring | kwalletmanager"
+extended-description = "Cliente desktop para Amazon S3, MinIO, Cloudflare R2 e outros serviços compatíveis, com interface nativa."
+assets = [
+  ["target/release/any-browser", "usr/bin/", "755"],
+  ["assets/any-browser.desktop", "usr/share/applications/", "644"],
+  ["assets/icons/icon-32.png", "usr/share/icons/hicolor/32x32/apps/any-browser.png", "644"],
+  ["assets/icons/icon-64.png", "usr/share/icons/hicolor/64x64/apps/any-browser.png", "644"],
+  ["assets/icons/icon-128.png", "usr/share/icons/hicolor/128x128/apps/any-browser.png", "644"],
+  ["assets/icons/icon-256.png", "usr/share/icons/hicolor/256x256/apps/any-browser.png", "644"],
+  ["assets/icons/icon-512.png", "usr/share/icons/hicolor/512x512/apps/any-browser.png", "644"],
+  ["LICENSE", "usr/share/doc/any-browser/", "644"],
+  ["assets/fonts/Inter-OFL.txt", "usr/share/doc/any-browser/", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/any-browser", dest = "/usr/bin/any-browser", mode = "755" },
+  { source = "assets/any-browser.desktop", dest = "/usr/share/applications/any-browser.desktop", mode = "644" },
+  { source = "assets/icons/icon-32.png", dest = "/usr/share/icons/hicolor/32x32/apps/any-browser.png", mode = "644" },
+  { source = "assets/icons/icon-64.png", dest = "/usr/share/icons/hicolor/64x64/apps/any-browser.png", mode = "644" },
+  { source = "assets/icons/icon-128.png", dest = "/usr/share/icons/hicolor/128x128/apps/any-browser.png", mode = "644" },
+  { source = "assets/icons/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/any-browser.png", mode = "644" },
+  { source = "assets/icons/icon-512.png", dest = "/usr/share/icons/hicolor/512x512/apps/any-browser.png", mode = "644" },
+  { source = "LICENSE", dest = "/usr/share/licenses/any-browser/LICENSE", mode = "644", doc = true },
+  { source = "assets/fonts/Inter-OFL.txt", dest = "/usr/share/licenses/any-browser/Inter-OFL.txt", mode = "644", doc = true },
+]
+
+# Sonames instead of package names, so the same RPM fits Fedora, RHEL and openSUSE.
+[package.metadata.generate-rpm.requires]
+"libEGL.so.1()(64bit)" = "*"
+"libGL.so.1()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libwayland-egl.so.1()(64bit)" = "*"
+"libX11.so.6()(64bit)" = "*"
+"libX11-xcb.so.1()(64bit)" = "*"
+"libXcursor.so.1()(64bit)" = "*"
+"libXi.so.6()(64bit)" = "*"
+"libXrandr.so.2()(64bit)" = "*"
