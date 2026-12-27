@@ -16,6 +16,7 @@ use aws_sdk_s3::types::{
 use chrono::{DateTime, Utc};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -105,8 +106,41 @@ pub struct VersionInfo {
     pub modified: Option<DateTime<Utc>>,
 }
 
+/// Which part of a listing to fetch. Every page is one billed request of up to
+/// 1000 keys, so callers ask only for what they need.
+#[derive(Clone, Debug, Default)]
+pub struct Pages {
+    /// Where the last listing stopped; `None` starts from the beginning.
+    pub from: Option<String>,
+    /// Stop after this many pages.
+    pub max: usize,
+    /// Go on past `max` until this key was reached, within reason.
+    pub until: Option<String>,
+}
+
+/// Extra pages fetched at most to reach `Pages::until`.
+const UNTIL_MAX: usize = 20;
+
+impl Pages {
+    pub fn first(max: usize) -> Self {
+        Pages { max, ..Default::default() }
+    }
+
+    fn enough(&self, fetched: usize, last_key: Option<&str>) -> bool {
+        let reached = match (&self.until, last_key) {
+            (Some(u), Some(k)) => k >= u.as_str(),
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        fetched >= self.max && (reached || fetched >= self.max.saturating_add(UNTIL_MAX))
+    }
+}
+
 pub struct Session {
     pub account: Account,
+    /// Shared by everything using this session, transfers included, so
+    /// switching it takes effect right away.
+    read_only: AtomicBool,
     base: Client,
     per_bucket: Mutex<HashMap<String, Client>>,
 }
@@ -120,10 +154,28 @@ impl Session {
         };
         let base = build_client(&account, &region);
         Arc::new(Session {
+            read_only: AtomicBool::new(account.read_only),
             account,
             base,
             per_bucket: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.read_only.load(Ordering::Relaxed)
+    }
+
+    pub fn set_read_only(&self, on: bool) {
+        self.read_only.store(on, Ordering::Relaxed);
+    }
+
+    /// Every operation that changes something on the server starts here, so
+    /// a read-only account is safe even if the interface misses a case.
+    fn ensure_writable(&self) -> Result<()> {
+        if self.read_only() {
+            return Err(anyhow!("esta conta está em modo somente leitura"));
+        }
+        Ok(())
     }
 
     /// The client to use for a bucket. On AWS this looks up the bucket's
@@ -182,15 +234,18 @@ impl Session {
         Ok(out)
     }
 
-    /// Lists one level of a folder, calling `page` for every page received.
+    /// Lists one level of a folder, calling `page` for every page received
+    /// with its entries and, when there is more, where to continue.
     pub async fn list_folder(
         &self,
         bucket: &str,
         prefix: &str,
-        mut page: impl FnMut(Vec<Entry>),
+        pages: Pages,
+        mut page: impl FnMut(Vec<Entry>, Option<String>),
     ) -> Result<()> {
         let client = self.client(bucket).await;
-        let mut token: Option<String> = None;
+        let mut token = pages.from.clone();
+        let mut fetched = 0;
         loop {
             let resp = client
                 .list_objects_v2()
@@ -226,13 +281,24 @@ impl Session {
                     modified: to_chrono(o.last_modified()),
                 });
             }
-            page(entries);
-            match resp.next_continuation_token() {
-                Some(t) if resp.is_truncated().unwrap_or(false) => token = Some(t.to_string()),
-                _ => break,
+            fetched += 1;
+            // Files and folders come in separate lists, each in key order.
+            let last_key = entries.iter().map(|e| e.key.as_str()).max().map(str::to_string);
+            token = resp.next_continuation_token().filter(|_| resp.is_truncated().unwrap_or(false)).map(str::to_string);
+            page(entries, token.clone());
+            if token.is_none() || pages.enough(fetched, last_key.as_deref()) {
+                return Ok(());
             }
         }
-        Ok(())
+    }
+
+    /// Whether a file, or anything in a folder (key ending in `/`), exists.
+    /// One request, however big the folder.
+    pub async fn exists(&self, bucket: &str, key: &str) -> Result<bool> {
+        let client = self.client(bucket).await;
+        let resp = client.list_objects_v2().bucket(bucket).prefix(key).max_keys(1).send().await.s3()?;
+        // The key itself sorts before everything it is a prefix of.
+        Ok(resp.contents().first().and_then(|o| o.key()).is_some_and(|k| key.ends_with('/') || k == key))
     }
 
     /// Every object under a prefix (recursive).
@@ -266,21 +332,24 @@ impl Session {
 
     /// Searches every key under `prefix` for names containing `query`
     /// (case-insensitive). Folders match by name too, also those that exist
-    /// only as part of longer keys. Results arrive page by page; the search
-    /// stops after `limit` results and says whether it did.
+    /// only as part of longer keys. Results arrive page by page, with where
+    /// to continue; the search stops after `pages` or `limit` results.
+    /// `seen_dirs` has the folders already found, when continuing.
     pub async fn search(
         &self,
         bucket: &str,
         prefix: &str,
         query: &str,
         limit: usize,
-        mut page: impl FnMut(Vec<Entry>),
-    ) -> Result<bool> {
+        pages: Pages,
+        mut seen_dirs: std::collections::HashSet<String>,
+        mut page: impl FnMut(Vec<Entry>, Option<String>),
+    ) -> Result<()> {
         let client = self.client(bucket).await;
         let query = query.to_lowercase();
-        let mut seen_dirs = std::collections::HashSet::new();
         let mut found = 0usize;
-        let mut token: Option<String> = None;
+        let mut fetched = 0;
+        let mut token = pages.from.clone();
         loop {
             let resp = client
                 .list_objects_v2()
@@ -323,20 +392,17 @@ impl Session {
                 }
             }
             found += entries.len();
-            if !entries.is_empty() {
-                page(entries);
-            }
-            if found >= limit {
-                return Ok(true);
-            }
-            match resp.next_continuation_token() {
-                Some(t) if resp.is_truncated().unwrap_or(false) => token = Some(t.to_string()),
-                _ => return Ok(false),
+            fetched += 1;
+            token = resp.next_continuation_token().filter(|_| resp.is_truncated().unwrap_or(false)).map(str::to_string);
+            page(entries, token.clone());
+            if token.is_none() || found >= limit || fetched >= pages.max {
+                return Ok(());
             }
         }
     }
 
     pub async fn create_bucket(&self, name: &str) -> Result<()> {
+        self.ensure_writable()?;
         let mut req = self.base.create_bucket().bucket(name);
         let region = self.account.region.trim();
         if self.account.kind == AccountKind::Aws && !region.is_empty() && region != "us-east-1" {
@@ -351,12 +417,14 @@ impl Session {
     }
 
     pub async fn delete_bucket(&self, name: &str) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(name).await;
         client.delete_bucket().bucket(name).send().await.s3()?;
         Ok(())
     }
 
     pub async fn create_folder(&self, bucket: &str, key: &str) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(bucket).await;
         client
             .put_object()
@@ -372,6 +440,7 @@ impl Session {
     /// Deletes keys in batches of 1000. Keys ending in `/` are expanded to
     /// everything under them.
     pub async fn delete_keys(&self, bucket: &str, keys: &[String]) -> Result<usize> {
+        self.ensure_writable()?;
         let mut all = Vec::new();
         for k in keys {
             if k.ends_with('/') {
@@ -420,6 +489,7 @@ impl Session {
         dst_bucket: &str,
         dst_key: &str,
     ) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(dst_bucket).await;
         client
             .copy_object()
@@ -443,6 +513,7 @@ impl Session {
         dst: &str,
         remove_source: bool,
     ) -> Result<usize> {
+        self.ensure_writable()?;
         if src == dst && src_bucket == dst_bucket {
             return Ok(0);
         }
@@ -505,6 +576,7 @@ impl Session {
 
     /// Rewrites an object's headers and user metadata (a copy onto itself).
     pub async fn update_metadata(&self, bucket: &str, key: &str, p: &ObjectProps) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(bucket).await;
         let meta: HashMap<String, String> = p
             .metadata
@@ -577,6 +649,7 @@ impl Session {
     }
 
     pub async fn set_canned_acl(&self, bucket: &str, key: &str, public: bool) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(bucket).await;
         let acl = if public {
             ObjectCannedAcl::PublicRead
@@ -615,6 +688,7 @@ impl Session {
     }
 
     pub async fn set_versioning(&self, bucket: &str, enabled: bool) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(bucket).await;
         let status = if enabled {
             BucketVersioningStatus::Enabled
@@ -706,6 +780,7 @@ impl Session {
     }
 
     pub async fn delete_version(&self, bucket: &str, key: &str, version: &str) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(bucket).await;
         client
             .delete_object()
@@ -720,6 +795,7 @@ impl Session {
 
     /// Makes an old version the current one again by copying it over the key.
     pub async fn restore_version(&self, bucket: &str, key: &str, version: &str) -> Result<()> {
+        self.ensure_writable()?;
         let client = self.client(bucket).await;
         client
             .copy_object()

@@ -36,13 +36,19 @@ dezenas de milhares de arquivos sem travar.
 **Navegação**
 - Abas, histórico (voltar e avançar) e barra de caminho
 - Três visualizações: lista, ícones com miniaturas das imagens e galeria
+- Miniaturas opcionais (menu "Mais ações"): desligadas, cada arquivo mostra o
+  ícone do seu tipo e nenhuma imagem é baixada para isso
 - Visualização Rápida (Espaço) para imagens e textos, sem baixar o arquivo
 - Ordenação natural, seleção com Ctrl/Shift e ir para um item digitando o nome
 - Modo claro e escuro, seguindo o sistema
 
+- Pastas grandes carregam aos poucos, conforme você rola, para gastar menos
+  requisições; "Carregar tudo" busca o resto
+
 **Busca**
-- Filtro instantâneo na pasta aberta
-- Busca pelo nome na pasta e subpastas ou no bucket inteiro (arquivos e pastas)
+- Filtro instantâneo na pasta aberta (nos itens já carregados)
+- Busca pelo nome na pasta e subpastas ou no bucket inteiro (arquivos e pastas),
+  com uma pausa a cada 50 mil objetos para limitar o custo
 
 **Transferências**
 - Envio e download de arquivos e pastas, também arrastando para a janela
@@ -67,6 +73,10 @@ dezenas de milhares de arquivos sem travar.
 
 **Contas**
 - Várias contas, AWS ou endpoint compatível, com path-style opcional
+- Desconectar, reconectar e remover contas pelo menu da conta, na barra lateral.
+  Remover tira a conta só do Any Browser: nada muda no S3
+- Modo somente leitura por conta: dá para ver, baixar e gerar links, sem enviar,
+  renomear, criar nem apagar
 - A secret key fica no cofre de senhas do sistema (Secret Service no Linux,
   Credential Manager no Windows, Keychain no macOS)
 
@@ -275,7 +285,7 @@ ANYBROWSER_SCREENSHOT=tela.png ./target/debug/any-browser
 
 | Variável | Valores |
 | --- | --- |
-| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `trash` (este move a seleção para a Lixeira no servidor de teste) |
+| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `readonly`, `nothumbs`, `disconnected`, `trash` (este move a seleção para a Lixeira no servidor de teste) |
 | `ANYBROWSER_DEMO_VIEW` | `icons`, `gallery` |
 | `ANYBROWSER_DEMO_SEARCH` | texto a buscar no bucket inteiro |
 | `ANYBROWSER_DEMO_PREFIX` | pasta a abrir dentro do bucket |

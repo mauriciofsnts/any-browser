@@ -7,7 +7,7 @@
 //! ```
 
 use crate::accounts::{Account, AccountKind};
-use crate::s3::Session;
+use crate::s3::{Pages, Session};
 use crate::sync::{self, ActionKind, SyncDirection};
 use crate::transfer::{Direction, Manager, Resume, Saved, Status};
 use std::sync::Arc;
@@ -24,6 +24,7 @@ fn test_account() -> Option<Account> {
         access_key: std::env::var("S3_TEST_ACCESS_KEY").ok()?,
         secret: std::env::var("S3_TEST_SECRET_KEY").ok()?,
         path_style: true,
+        read_only: false,
         secret_plain: None,
     })
 }
@@ -42,6 +43,66 @@ fn assert_all_done(m: &Manager) {
     for t in m.snapshot() {
         assert_eq!(t.status(), Status::Done, "{} {:?}", t.key, t.local);
     }
+}
+
+/// Nothing listens on this endpoint: the calls must fail before the network.
+fn offline_account(read_only: bool) -> Account {
+    Account {
+        id: "offline".into(),
+        kind: AccountKind::Compatible,
+        endpoint: "http://127.0.0.1:9".into(),
+        region: "us-east-1".into(),
+        access_key: "k".into(),
+        secret: "s".into(),
+        path_style: true,
+        read_only,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn read_only_blocks_writes() {
+    let s = Session::new(offline_account(true));
+    let keys = ["k".to_string()];
+    let errors = [
+        s.create_bucket("b").await.err(),
+        s.delete_bucket("b").await.err(),
+        s.create_folder("b", "k/").await.err(),
+        s.delete_keys("b", &keys).await.err(),
+        s.copy_object("b", "k", "b", "k2").await.err(),
+        s.copy_tree("b", "k", "b", "k2", true).await.err(),
+        s.update_metadata("b", "k", &Default::default()).await.err(),
+        s.set_canned_acl("b", "k", true).await.err(),
+        s.set_versioning("b", true).await.err(),
+        s.delete_version("b", "k", "v").await.err(),
+        s.restore_version("b", "k", "v").await.err(),
+    ];
+    for (i, e) in errors.iter().enumerate() {
+        let e = e.as_ref().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains("somente leitura"), "write {i}: {e}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn read_only_holds_uploads() {
+    let session = Session::new(offline_account(true));
+    let m = Manager::new(tokio::runtime::Handle::current(), Arc::new(|_| {}), None);
+    m.enqueue(session, Direction::Upload, "b".into(), "k".into(), "/nonexistent".into(), 1, None, false);
+    let t = m.snapshot()[0].clone();
+    let settle = || tokio::time::sleep(Duration::from_millis(200));
+    settle().await;
+    assert_eq!(t.status(), Status::Paused);
+    // Resuming does not get around it.
+    m.resume(&t);
+    settle().await;
+    assert_eq!(t.status(), Status::Paused);
+    // Writing allowed again: it runs (and fails, as the file does not exist).
+    m.set_read_only("offline", false);
+    m.resume(&t);
+    settle().await;
+    assert!(matches!(t.status(), Status::Failed(_)), "{:?}", t.status());
+    m.remove_account("offline");
+    assert!(m.snapshot().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -82,7 +143,7 @@ async fn end_to_end() {
     // Listing one level shows the folder and the two files.
     let mut entries = Vec::new();
     session
-        .list_folder(&bucket, "data/", |page| entries.extend(page))
+        .list_folder(&bucket, "data/", Pages::first(1), |page, _| entries.extend(page))
         .await
         .unwrap();
     let names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.is_dir)).collect();
@@ -288,13 +349,20 @@ async fn resume_search_trash() {
     session.create_folder(&bucket, "docs/relatorios/").await.unwrap();
     client.put_object().bucket(&bucket).key("docs/relatorios/Video final.txt").body(b"x".to_vec().into()).send().await.unwrap();
     let mut found = Vec::new();
-    let truncated = session.search(&bucket, "", "video", 100, |e| found.extend(e)).await.unwrap();
-    assert!(!truncated);
+    let mut next = None;
+    session
+        .search(&bucket, "", "video", 100, Pages::first(9), Default::default(), |e, n| {
+            found.extend(e);
+            next = n;
+        })
+        .await
+        .unwrap();
+    assert!(next.is_none());
     let mut keys: Vec<_> = found.iter().map(|e| e.key.as_str()).collect();
     keys.sort();
     assert_eq!(keys, vec!["docs/relatorios/Video final.txt", "media/video.bin"]);
     let mut found = Vec::new();
-    session.search(&bucket, "", "relat", 100, |e| found.extend(e)).await.unwrap();
+    session.search(&bucket, "", "relat", 100, Pages::first(9), Default::default(), |e, _| found.extend(e)).await.unwrap();
     assert_eq!(found.len(), 1);
     assert!(found[0].is_dir && found[0].key == "docs/relatorios/");
 
@@ -303,10 +371,10 @@ async fn resume_search_trash() {
     session.copy_tree(&bucket, "docs/", &bucket, &in_trash, true).await.unwrap();
     assert!(session.list_all(&bucket, "docs/").await.unwrap().is_empty());
     let mut found = Vec::new();
-    session.search(&bucket, "", "final", 100, |e| found.extend(e)).await.unwrap();
+    session.search(&bucket, "", "final", 100, Pages::first(9), Default::default(), |e, _| found.extend(e)).await.unwrap();
     assert!(found.is_empty(), "{found:?}");
     let mut folders = Vec::new();
-    session.list_folder(&bucket, crate::trash::PREFIX, |e| folders.extend(e)).await.unwrap();
+    session.list_folder(&bucket, crate::trash::PREFIX, Pages::first(9), |e, _| folders.extend(e)).await.unwrap();
     let shown: Vec<_> = folders.iter().filter_map(crate::trash::entry_for).collect();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].name, "docs");
@@ -319,6 +387,76 @@ async fn resume_search_trash() {
     assert!(session.list_all(&bucket, "").await.unwrap().is_empty(), "{:?}", session.list_all(&bucket, "").await.unwrap());
     session.delete_bucket(&bucket).await.unwrap();
     let _ = std::fs::remove_dir_all(&work);
+}
+
+/// Listing stops at the pages asked for and continues where it stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn paged_listing() {
+    let Some(account) = test_account() else {
+        eprintln!("S3_TEST_ENDPOINT not set: skipping");
+        return;
+    };
+    let session = Session::new(account);
+    let bucket = format!("ab-pages-{}", chrono::Utc::now().timestamp_millis());
+    session.create_bucket(&bucket).await.unwrap();
+    const N: usize = 2500;
+    let mut set = tokio::task::JoinSet::new();
+    for w in 0..25 {
+        let (s, b) = (session.clone(), bucket.clone());
+        set.spawn(async move {
+            for i in (w..N).step_by(25) {
+                s.create_folder(&b, &format!("p/item-{i:04}")).await.unwrap();
+            }
+        });
+    }
+    while let Some(r) = set.join_next().await {
+        r.unwrap();
+    }
+
+    // (keys, requests, where to continue)
+    let list = async |pages: Pages| {
+        let (mut keys, mut calls, mut next) = (Vec::new(), 0, None);
+        session
+            .list_folder(&bucket, "p/", pages, |e, n| {
+                keys.extend(e.into_iter().map(|e| e.key));
+                calls += 1;
+                next = n;
+            })
+            .await
+            .unwrap();
+        (keys, calls, next)
+    };
+    let (mut keys, calls, next) = list(Pages::first(1)).await;
+    assert_eq!((keys.len(), calls, next.is_some()), (1000, 1, true));
+    let (rest, calls, next) = list(Pages { from: next, max: usize::MAX, until: None }).await;
+    assert_eq!((rest.len(), calls, next.is_none()), (1500, 2, true));
+    keys.extend(rest);
+    keys.dedup();
+    assert_eq!(keys.len(), N);
+    // Goes on until the wanted key, and not further.
+    let (keys, calls, next) = list(Pages { until: Some("p/item-1500".into()), ..Pages::first(1) }).await;
+    assert_eq!((keys.len(), calls, next.is_some()), (2000, 2, true));
+
+    // A search stops at its page budget and continues from there.
+    let (mut found, mut next) = (Vec::new(), None);
+    session
+        .search(&bucket, "", "item-2499", 100, Pages::first(1), Default::default(), |e, n| {
+            found.extend(e);
+            next = n;
+        })
+        .await
+        .unwrap();
+    assert!(found.is_empty() && next.is_some());
+    let pages = Pages { from: next, ..Pages::first(9) };
+    session.search(&bucket, "", "item-2499", 100, pages, Default::default(), |e, _| found.extend(e)).await.unwrap();
+    assert_eq!(found.len(), 1);
+
+    assert!(session.exists(&bucket, "p/item-2000").await.unwrap());
+    assert!(session.exists(&bucket, "p/").await.unwrap());
+    assert!(!session.exists(&bucket, "p/item").await.unwrap());
+
+    session.delete_keys(&bucket, &["p/".to_string()]).await.unwrap();
+    session.delete_bucket(&bucket).await.unwrap();
 }
 
 #[test]

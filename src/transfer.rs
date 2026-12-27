@@ -159,6 +159,11 @@ impl Transfer {
         self.pause.load(Ordering::Relaxed)
     }
 
+    /// An upload of an account in read-only mode.
+    pub fn blocked(&self) -> bool {
+        self.direction == Direction::Upload && self.session.read_only()
+    }
+
     /// The work should stop at the next chunk.
     fn stop_requested(&self) -> bool {
         self.cancelled() || self.paused()
@@ -221,6 +226,45 @@ impl Manager {
     pub fn pause_all(&self) {
         for t in self.snapshot() {
             if t.status().active() {
+                self.pause(&t);
+            }
+        }
+    }
+
+    /// Pauses what is running for an account. Returns how many were stopped.
+    pub fn pause_account(&self, account: &str) -> usize {
+        let mut n = 0;
+        for t in self.snapshot() {
+            if t.session.account.id == account && t.status().active() {
+                self.pause(&t);
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Cancels and drops every transfer of an account that is going away.
+    pub fn remove_account(self: &Arc<Self>, account: &str) {
+        for t in self.snapshot() {
+            if t.session.account.id == account {
+                if !t.status().finished() {
+                    self.cancel(&t);
+                }
+                self.list.lock().unwrap().retain(|x| !Arc::ptr_eq(x, &t));
+            }
+        }
+        self.save();
+    }
+
+    /// Applies an account's read-only switch to its transfers. Uploads in
+    /// progress are paused, not lost.
+    pub fn set_read_only(&self, account: &str, on: bool) {
+        for t in self.snapshot() {
+            if t.session.account.id != account {
+                continue;
+            }
+            t.session.set_read_only(on);
+            if on && t.direction == Direction::Upload && t.status().active() {
                 self.pause(&t);
             }
         }
@@ -444,6 +488,10 @@ impl Manager {
         loop {
             if t.cancelled() {
                 return Outcome::Cancelled;
+            }
+            if t.blocked() {
+                // Wait, keeping the parts already sent, until writing is allowed.
+                t.pause.store(true, Ordering::Relaxed);
             }
             if t.paused() {
                 return Outcome::Paused;

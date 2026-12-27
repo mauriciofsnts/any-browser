@@ -621,6 +621,14 @@ pub fn sheet_frame(ctx: &egui::Context) -> egui::Frame {
         .shadow(ctx.global_style().visuals.window_shadow)
 }
 
+/// The row of buttons at the bottom of a sheet, laid out from the right. Its
+/// height is fixed: a plain `with_layout` fills whatever height the sheet had
+/// in the last frame, which kept a sheet big after its content shrank.
+pub fn sheet_footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = vec2(ui.available_width(), 26.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add).inner
+}
+
 /// Large symbol used in alerts and empty states.
 pub fn big_icon(ui: &mut Ui, glyph: &str, size: f32, color: Color32) {
     ui.label(RichText::new(glyph).font(ic(size)).color(color));

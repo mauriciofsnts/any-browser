@@ -3,7 +3,7 @@
 //! a path bar at the bottom, sheets for dialogs and HUD-style notifications.
 
 use crate::accounts::{self, Account, AccountKind};
-use crate::s3::{BucketInfo, Entry, GrantInfo, ObjectProps, Session, VersionInfo};
+use crate::s3::{BucketInfo, Entry, GrantInfo, ObjectProps, Pages, Session, VersionInfo};
 use crate::sync::{self, Action, ActionKind, SyncDirection};
 use crate::theme::{self, Palette, icon};
 use crate::transfer::{self, Direction, Manager, Status};
@@ -23,22 +23,32 @@ use std::time::{Duration, Instant};
 
 const PREVIEW_TEXT_MAX: u64 = 256 * 1024;
 const PREVIEW_IMAGE_MAX: u64 = 24 * 1024 * 1024;
-/// A deep search stops after this many results.
+/// A deep search stops after this many results or pages, until asked to go on.
 const SEARCH_LIMIT: usize = 2000;
+const SEARCH_PAGES: usize = 50;
+/// Keys in a page of a listing (the most S3 sends per request).
+const PAGE_SIZE: usize = 1000;
+/// Load the next page when this few rows are left below the visible ones.
+const LOAD_AHEAD: usize = 200;
+/// Lists longer than this are not fetched again after every change.
+const AUTO_REFRESH_MAX: usize = 10 * PAGE_SIZE;
 /// Images up to this size get a thumbnail in the icon and gallery views.
 const THUMB_MAX: u64 = 16 * 1024 * 1024;
 const THUMB_PX: u32 = 256;
+const THUMB_DOWNLOADS: usize = 4;
+/// Height of the connection test result before it scrolls.
+const TEST_RESULT_MAX: f32 = 72.0;
 
 // ---------------------------------------------------------------------------
 // Messages from background tasks
 
 enum Msg {
     Buckets(u64, Result<Vec<BucketInfo>>),
-    ListPage { generation: u64, entries: Vec<Entry> },
-    /// `Ok(true)`: a search stopped at its result limit.
-    ListDone { generation: u64, result: Result<bool> },
+    /// `next`: where to continue, if there is more.
+    ListPage { generation: u64, entries: Vec<Entry>, next: Option<String> },
+    ListDone { generation: u64, result: Result<()> },
     Job { result: Result<String>, refresh: bool, refresh_buckets: bool, undo: Option<UndoOp> },
-    TransferFinished { bucket: String, key: String, open: Option<PathBuf>, failed: Option<String> },
+    TransferFinished { bucket: String, key: String, open: Option<PathBuf>, failed: Option<String>, uploaded: bool },
     TestConnection(Result<usize>),
     Props { key: String, result: Result<ObjectProps> },
     Acl { key: String, result: Result<(String, Vec<GrantInfo>)> },
@@ -121,6 +131,8 @@ struct TabState {
     versioning: Option<String>,
     prefix: String,
     entries: Vec<Entry>,
+    next_page: Option<String>,
+    stale: bool,
     filter: String,
     sort: (SortColumn, bool),
     selected: HashSet<String>,
@@ -148,6 +160,8 @@ struct Clip {
 }
 
 enum ConfirmAction {
+    /// Forget an account (by id) in this app; nothing changes on the server.
+    RemoveAccount(String),
     DeleteKeys { bucket: String, keys: Vec<String> },
     EmptyTrash(String),
     DeleteBucket(String),
@@ -287,10 +301,15 @@ struct Toast {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct UiState {
     last_account: Option<String>,
+    /// The user disconnected: do not connect by itself on the next start.
+    #[serde(default)]
+    disconnected: bool,
     #[serde(default)]
     hide_sidebar: bool,
     #[serde(default)]
     show_inspector: bool,
+    #[serde(default)]
+    hide_thumbnails: bool,
     /// 0 list, 1 icons, 2 gallery.
     #[serde(default)]
     view: u8,
@@ -309,6 +328,10 @@ pub struct App {
     accounts: Vec<Account>,
     account: Option<usize>,
     session: Option<Arc<Session>>,
+    /// Id of the account last connected, offered when reconnecting.
+    last_account: Option<String>,
+    disconnected: bool,
+    connection_error: Option<String>,
 
     buckets: Vec<BucketInfo>,
     buckets_loading: bool,
@@ -343,7 +366,15 @@ pub struct App {
     search_scope: SearchScope,
     /// When to run the deep search for what is typed (debounce).
     search_due: Option<Instant>,
-    search_truncated: bool,
+    /// Where the listing or search stopped, when there is more on the server.
+    next_page: Option<String>,
+    /// Loading more failed: wait for the user instead of trying every frame.
+    more_failed: bool,
+    /// Something changed, but the list is too long to fetch again by itself.
+    stale: bool,
+    /// An item to select that may be beyond the first page.
+    reveal_key: Option<String>,
+    list_task: Option<tokio::task::AbortHandle>,
     /// The query whose results are in `entries` (empty: a folder listing).
     searched: String,
     /// A refresh is running: the first page replaces the list instead of
@@ -357,6 +388,8 @@ pub struct App {
     grid_scroll: (f32, f32),
     thumbs: std::collections::HashMap<String, Thumb>,
     thumb_limit: Arc<tokio::sync::Semaphore>,
+    /// Off: images show the icon of their type and are not downloaded for it.
+    show_thumbnails: bool,
     /// The big preview in the gallery view, and the item waiting to load.
     gallery: Option<QuickLook>,
     gallery_pending: Option<(String, Instant)>,
@@ -420,6 +453,7 @@ impl App {
                     bucket: t.bucket.clone(),
                     key: t.key.clone(),
                     open: (t.open_after && status == Status::Done).then(|| t.local.clone()),
+                    uploaded: t.direction == Direction::Upload && status == Status::Done,
                     failed: match status {
                         Status::Failed(e) => Some(e),
                         _ => None,
@@ -447,6 +481,9 @@ impl App {
             accounts,
             account: None,
             session: None,
+            last_account: state.last_account.clone(),
+            disconnected: state.disconnected,
+            connection_error: None,
             buckets: Vec::new(),
             buckets_loading: false,
             buckets_generation: 0,
@@ -476,7 +513,11 @@ impl App {
             trash_seq: 0,
             search_scope: SearchScope::Folder,
             search_due: None,
-            search_truncated: false,
+            next_page: None,
+            more_failed: false,
+            stale: false,
+            reveal_key: None,
+            list_task: None,
             searched: String::new(),
             replace_on_page: false,
             view_mode: match state.view {
@@ -487,7 +528,8 @@ impl App {
             grid_cols: 1,
             grid_scroll: (0.0, 0.0),
             thumbs: std::collections::HashMap::new(),
-            thumb_limit: Arc::new(tokio::sync::Semaphore::new(4)),
+            thumb_limit: Arc::new(tokio::sync::Semaphore::new(THUMB_DOWNLOADS)),
+            show_thumbnails: !state.hide_thumbnails,
             gallery: None,
             gallery_pending: None,
             tabs: vec![None],
@@ -519,6 +561,7 @@ impl App {
                     access_key: parts[1].into(),
                     secret: parts[2].into(),
                     path_style: true,
+                    read_only: std::env::var("ANYBROWSER_DEMO_SHOW").is_ok_and(|s| s.contains("readonly")),
                     secret_plain: None,
                 }];
                 let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -563,7 +606,7 @@ impl App {
             .last_account
             .and_then(|id| app.accounts.iter().position(|a| a.id == id))
             .or(if app.accounts.is_empty() { None } else { Some(0) });
-        if let Some(i) = index {
+        if let Some(i) = index.filter(|_| !state.disconnected) {
             app.connect(i);
         }
         app
@@ -574,12 +617,11 @@ impl App {
             return;
         }
         let state = UiState {
-            last_account: self
-                .account
-                .and_then(|i| self.accounts.get(i))
-                .map(|a| a.id.clone()),
+            last_account: self.last_account.clone(),
+            disconnected: self.disconnected,
             hide_sidebar: !self.show_sidebar,
             show_inspector: self.show_inspector,
+            hide_thumbnails: !self.show_thumbnails,
             view: self.view_mode as u8,
         };
         if let Ok(text) = serde_json::to_string(&state) {
@@ -629,14 +671,15 @@ impl App {
 
     // -- background plumbing ------------------------------------------------
 
-    fn spawn(&self, fut: impl Future<Output = Msg> + Send + 'static) {
+    fn spawn(&self, fut: impl Future<Output = Msg> + Send + 'static) -> tokio::task::AbortHandle {
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         self.rt.spawn(async move {
             let msg = fut.await;
             let _ = tx.send(msg);
             ctx.request_repaint();
-        });
+        })
+        .abort_handle()
     }
 
     fn job(
@@ -679,6 +722,7 @@ impl App {
                     self.buckets_loading = false;
                     match result {
                         Ok(b) => {
+                            self.connection_error = None;
                             self.buckets = b;
                             if let Some(cur) = &self.bucket {
                                 if !self.buckets.iter().any(|b| &b.name == cur) {
@@ -689,12 +733,20 @@ impl App {
                                 }
                             }
                         }
-                        Err(e) => self.toast_error(format!("Não foi possível listar os buckets. {e:#}")),
+                        Err(e) => {
+                            self.connection_error = Some(format!("{e:#}"));
+                            self.toast_error(format!("Não foi possível listar os buckets. {e:#}"));
+                        }
                     }
                 }
-                Msg::ListPage { generation, entries } => {
+                Msg::ListPage { generation, mut entries, next } => {
                     if generation == self.list_generation {
-                        if self.replace_on_page {
+                        self.next_page = next;
+                        if !self.replace_on_page {
+                            // An item just created may already be in the list.
+                            let known: HashSet<&str> = self.entries.iter().map(|e| e.key.as_str()).collect();
+                            entries.retain(|e| !known.contains(e.key.as_str()));
+                        } else if !entries.is_empty() || self.searched.is_empty() {
                             self.entries.clear();
                             self.replace_on_page = false;
                         }
@@ -714,13 +766,13 @@ impl App {
                 Msg::ListDone { generation, result } => {
                     if generation == self.list_generation {
                         self.listing = false;
-                        if self.replace_on_page {
+                        self.view_dirty = true;
+                        if std::mem::take(&mut self.replace_on_page) && (result.is_ok() || !self.searched.is_empty()) {
                             self.entries.clear();
-                            self.replace_on_page = false;
-                            self.view_dirty = true;
                         }
+                        self.more_failed = result.is_err();
                         match result {
-                            Ok(truncated) => self.search_truncated = truncated,
+                            Ok(()) => {}
                             Err(e) if !self.searched.is_empty() => self.toast_error(format!("A busca falhou. {e:#}")),
                             Err(e) => self.toast_error(format!("Não foi possível abrir a pasta. {e:#}")),
                         }
@@ -745,13 +797,13 @@ impl App {
                         Err(e) => self.toast_error(format!("{e:#}")),
                     }
                     if refresh {
-                        self.refresh_keep_selection();
+                        self.auto_refresh();
                     }
                     if refresh_buckets {
                         self.load_buckets();
                     }
                 }
-                Msg::TransferFinished { bucket, key, open, failed } => {
+                Msg::TransferFinished { bucket, key, open, failed, uploaded } => {
                     if let Some(path) = open {
                         if let Err(e) = open::that_detached(&path) {
                             self.toast_error(format!("Não foi possível abrir o arquivo: {e}"));
@@ -765,11 +817,15 @@ impl App {
                         Some(i) => &key[..=i],
                         None => "",
                     };
-                    if self.bucket.as_deref() == Some(bucket.as_str())
+                    // Only an upload changes what is in the bucket.
+                    if uploaded
+                        && self.bucket.as_deref() == Some(bucket.as_str())
                         && parent.starts_with(self.prefix.as_str())
                     {
-                        self.refresh_pending
-                            .get_or_insert_with(|| Instant::now() + Duration::from_millis(600));
+                        // Every refresh is billed: go slow while a batch is running.
+                        let more = self.transfers.snapshot().iter().any(|t| t.direction == Direction::Upload && t.status().active());
+                        let at = Instant::now() + Duration::from_millis(if more { 5000 } else { 600 });
+                        self.refresh_pending = Some(self.refresh_pending.map_or(at, |p| p.min(at)));
                     }
                 }
                 Msg::TestConnection(result) => {
@@ -878,9 +934,11 @@ impl App {
             self.ctx.request_repaint_after(at - Instant::now());
         }
         if let Some(at) = self.refresh_pending {
-            if Instant::now() >= at {
+            if self.listing {
+                // Let the running listing finish; its end wakes us up.
+            } else if Instant::now() >= at {
                 self.refresh_pending = None;
-                self.refresh_keep_selection();
+                self.auto_refresh();
             } else {
                 self.ctx.request_repaint_after(at - Instant::now());
             }
@@ -890,26 +948,213 @@ impl App {
     // -- navigation ---------------------------------------------------------
 
     fn connect(&mut self, index: usize) {
-        let Some(account) = self.accounts.get(index).cloned() else {
+        let Some(session) = self.new_session(index) else {
             return;
         };
+        self.reset_browser();
+        self.last_account = Some(session.account.id.clone());
         self.account = Some(index);
-        self.session = Some(Session::new(account));
+        self.session = Some(session);
+        self.disconnected = false;
+        self.save_ui_state();
+        self.load_buckets();
+    }
+
+    fn new_session(&mut self, index: usize) -> Option<Arc<Session>> {
+        let account = self.accounts.get_mut(index)?;
+        if account.secret.is_empty() {
+            // The keyring may have been locked when the app started.
+            account.load_secret();
+        }
+        Some(Session::new(account.clone()))
+    }
+
+    /// Clears everything that belongs to the open account and leaves none open.
+    fn reset_browser(&mut self) {
+        // Results still on their way belong to the account that left.
+        self.buckets_generation += 1;
+        self.stop_listing();
+        self.next_page = None;
+        self.stale = false;
+        self.reveal_key = None;
+        self.buckets_loading = false;
+        self.replace_on_page = false;
+        self.refresh_pending = None;
+        self.search_due = None;
+        self.searched.clear();
+        self.filter.clear();
+        self.account = None;
+        self.session = None;
+        self.connection_error = None;
         self.tabs = vec![None];
         self.active_tab = 0;
         self.bucket = None;
+        self.versioning = None;
         self.prefix.clear();
         self.entries.clear();
         self.view.clear();
         self.selected.clear();
+        self.cursor = None;
+        self.anchor = None;
         self.back.clear();
         self.forward.clear();
         self.buckets.clear();
+        self.bucket_filter.clear();
         self.thumbs.clear();
+        self.gallery = None;
+        self.rename = None;
+        // Buckets of another account can have the same names.
+        self.clip = None;
+        self.undo.clear();
         self.view_dirty = true;
         self.inspector.reset_for(None);
+    }
+
+    /// Closes the account but keeps it saved, pausing its transfers.
+    fn disconnect(&mut self) {
+        let Some(id) = self.account.and_then(|i| self.accounts.get(i)).map(|a| a.id.clone()) else {
+            return;
+        };
+        let paused = self.transfers.pause_account(&id);
+        self.reset_browser();
+        self.disconnected = true;
         self.save_ui_state();
+        self.toast_info(match paused {
+            0 => "Conta desconectada".to_string(),
+            1 => "Conta desconectada. 1 transferência foi pausada.".to_string(),
+            n => format!("Conta desconectada. {n} transferências foram pausadas."),
+        });
+    }
+
+    /// Connects again to the open account, staying in the same folder, or to
+    /// the last one used.
+    fn reconnect(&mut self) {
+        let Some(index) = self.account else {
+            if let Some(i) = self.last_account_index() {
+                self.connect(i);
+            }
+            return;
+        };
+        self.session = self.new_session(index);
+        self.connection_error = None;
+        self.thumbs.retain(|_, t| matches!(t, Thumb::Ready(_)));
         self.load_buckets();
+        self.start_listing(true);
+    }
+
+    fn last_account_index(&self) -> Option<usize> {
+        let id = self.last_account.as_ref()?;
+        self.accounts.iter().position(|a| &a.id == id)
+    }
+
+    fn save_accounts(&mut self) -> Result<()> {
+        if self.demo.is_some() {
+            return Ok(());
+        }
+        let plain = |list: &[Account]| list.iter().filter(|a| a.secret_in_plain_text()).count();
+        let before = plain(&self.accounts);
+        accounts::save(&mut self.accounts)?;
+        if plain(&self.accounts) > before {
+            self.toast_error("Cofre de senhas indisponível: a secret key foi salva no arquivo de configuração.");
+        }
+        Ok(())
+    }
+
+    fn ask_remove_account(&mut self, index: usize) {
+        let Some(a) = self.accounts.get(index) else { return };
+        self.confirm = Some(Confirm {
+            title: format!("Remover a conta \"{}\"?", a.name),
+            text: "A conta e a secret key salva saem do Any Browser, e as transferências dela são canceladas. Os buckets e arquivos no S3 não são alterados.".into(),
+            button: "Remover".into(),
+            action: ConfirmAction::RemoveAccount(a.id.clone()),
+        });
+    }
+
+    fn remove_account(&mut self, id: &str) {
+        let old = self.accounts.clone();
+        self.accounts.retain(|a| a.id != id);
+        if let Err(e) = self.save_accounts() {
+            self.accounts = old;
+            self.toast_error(format!("Não foi possível remover a conta: {e:#}"));
+            return;
+        }
+        self.accounts_changed(old, None);
+        self.toast_ok("Conta removida do Any Browser");
+    }
+
+    /// Follows up on a new account list: forgets removed accounts and connects
+    /// only when needed, so editing one account does not leave another.
+    fn accounts_changed(&mut self, old: Vec<Account>, selected: Option<usize>) {
+        for gone in old.iter().filter(|o| !self.accounts.iter().any(|a| a.id == o.id)) {
+            self.transfers.remove_account(&gone.id);
+            if self.demo.is_none() {
+                accounts::forget_secret(&gone.id);
+            }
+        }
+        for a in &self.accounts {
+            self.transfers.set_read_only(&a.id, a.read_only);
+        }
+        let current = self.account.and_then(|i| old.get(i)).map(|a| a.id.clone());
+        let target = connect_after_edit(&old, &self.accounts, current.as_deref(), selected);
+        self.account = current.and_then(|id| self.accounts.iter().position(|a| a.id == id));
+        if let Some(i) = target {
+            self.connect(i);
+        } else if let Some(i) = self.account {
+            let on = self.accounts[i].read_only;
+            self.apply_read_only(on);
+        } else {
+            self.reset_browser();
+            self.disconnected = !self.accounts.is_empty();
+        }
+        if self.last_account_index().is_none() {
+            self.last_account = None;
+        }
+        self.save_ui_state();
+    }
+
+    // -- read-only mode -----------------------------------------------------
+
+    fn read_only(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.read_only())
+    }
+
+    /// Call before changing anything on the server. In read-only mode it says
+    /// so and returns true.
+    fn deny_write(&mut self) -> bool {
+        let deny = self.read_only();
+        if deny {
+            self.toast_info("Esta conta está em modo somente leitura.");
+        }
+        deny
+    }
+
+    fn apply_read_only(&mut self, on: bool) {
+        if let Some(s) = &self.session {
+            s.set_read_only(on);
+        }
+        if on {
+            self.rename = None;
+            self.clip = None;
+        }
+    }
+
+    fn toggle_read_only(&mut self) {
+        let Some(i) = self.account else { return };
+        let on = !self.accounts[i].read_only;
+        self.accounts[i].read_only = on;
+        if let Err(e) = self.save_accounts() {
+            self.accounts[i].read_only = !on;
+            self.toast_error(format!("Não foi possível salvar: {e:#}"));
+            return;
+        }
+        let id = self.accounts[i].id.clone();
+        self.transfers.set_read_only(&id, on);
+        self.apply_read_only(on);
+        self.toast_info(if on {
+            "Somente leitura: dá para ver e baixar, sem alterar nada"
+        } else {
+            "Edição liberada nesta conta"
+        });
     }
 
     fn load_buckets(&mut self) {
@@ -979,6 +1224,7 @@ impl App {
     fn go_up(&mut self) {
         if let Some(p) = self.parent_prefix() {
             let child = self.prefix.clone();
+            self.reveal_key = Some(child.clone());
             self.navigate(p);
             // Like Finder: the folder you came from stays selected.
             self.selected.insert(child);
@@ -1014,6 +1260,25 @@ impl App {
         self.start_listing(true);
     }
 
+    /// Refreshes after a change. A long list would take many requests each
+    /// time, so there the user is offered to refresh instead.
+    fn auto_refresh(&mut self) {
+        if self.entries.len() > AUTO_REFRESH_MAX {
+            self.stale = true;
+        } else {
+            self.start_listing(true);
+        }
+    }
+
+    /// Stops the listing in progress and drops what is still on its way.
+    fn stop_listing(&mut self) {
+        self.list_generation += 1;
+        self.listing = false;
+        if let Some(t) = self.list_task.take() {
+            t.abort();
+        }
+    }
+
     fn in_trash(&self) -> bool {
         self.prefix == trash::PREFIX
     }
@@ -1023,56 +1288,110 @@ impl App {
         !self.filter.is_empty() && self.search_scope != SearchScope::Folder && !self.in_trash()
     }
 
-    /// Lists the open folder, or runs the search when one is active. With
-    /// `keep`, the current list stays until the first results arrive.
+    /// Lists the open folder, or runs the search when one is active: the
+    /// first page, or as much as was loaded. With `keep`, the current list
+    /// stays until the new one arrives.
     fn start_listing(&mut self, keep: bool) {
+        if self.session.is_none() || self.bucket.is_none() {
+            return;
+        }
+        self.stop_listing();
+        let selected = self.selected.iter().next().filter(|_| keep && self.selected.len() == 1).cloned();
+        let mut pages = Pages { until: self.reveal_key.take().or(selected), ..Pages::first(1) };
+        if self.deep_search() {
+            self.searched = self.filter.clone();
+            pages = Pages::first(SEARCH_PAGES);
+        } else {
+            if keep && self.searched.is_empty() {
+                pages.max = self.entries.len().div_ceil(PAGE_SIZE).max(1);
+            }
+            self.searched.clear();
+        }
+        self.replace_on_page = keep;
+        if !keep {
+            self.entries.clear();
+            self.view.clear();
+            self.next_page = None;
+        }
+        self.stale = false;
+        self.search_due = None;
+        self.fetch(pages);
+    }
+
+    /// Continues a listing or search from where it stopped.
+    fn load_more(&mut self, max: usize) {
+        if self.listing || self.next_page.is_none() {
+            return;
+        }
+        self.fetch(Pages { from: self.next_page.clone(), max, until: None });
+    }
+
+    /// Loads the next page as the end of the list comes near. Only in name
+    /// order, the server's own: in any other, new items would land anywhere.
+    fn scrolled_to(&mut self, last_visible: usize) {
+        if last_visible + LOAD_AHEAD >= self.view.len() && self.loads_by_scrolling() {
+            self.load_more(1);
+        }
+    }
+
+    fn loads_by_scrolling(&self) -> bool {
+        self.sort == (SortColumn::Name, true) && self.filter.is_empty() && !self.more_failed
+    }
+
+    fn fetch(&mut self, pages: Pages) {
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
             return;
         };
-        self.list_generation += 1;
         let generation = self.list_generation;
-        if keep {
-            self.replace_on_page = true;
-        } else {
-            self.entries.clear();
-            self.view.clear();
-            self.replace_on_page = false;
-        }
         self.view_dirty = true;
         self.listing = true;
-        self.search_due = None;
-        self.search_truncated = false;
+        self.more_failed = false;
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
-        if self.deep_search() {
-            self.searched = self.filter.clone();
+        let send = move |entries: Vec<Entry>, next: Option<String>| {
+            let _ = tx.send(Msg::ListPage { generation, entries, next });
+            ctx.request_repaint();
+        };
+        let task = if !self.searched.is_empty() {
             let base = match self.search_scope {
                 SearchScope::Bucket => String::new(),
                 _ => self.prefix.clone(),
             };
-            let query = self.filter.clone();
+            let query = self.searched.clone();
+            let seen = match pages.from {
+                Some(_) => self.entries.iter().filter(|e| e.is_dir).map(|e| e.key.clone()).collect(),
+                None => HashSet::new(),
+            };
             self.spawn(async move {
-                let result = session
-                    .search(&bucket, &base, &query, SEARCH_LIMIT, |entries| {
-                        let _ = tx.send(Msg::ListPage { generation, entries });
-                        ctx.request_repaint();
-                    })
-                    .await;
+                let result = session.search(&bucket, &base, &query, SEARCH_LIMIT, pages, seen, send).await;
                 Msg::ListDone { generation, result }
-            });
+            })
         } else {
-            self.searched.clear();
             let prefix = self.prefix.clone();
+            // A refresh swaps the list in one go, so it does not shrink and
+            // jump. Otherwise send ever bigger batches: each one is sorted.
+            let hold = self.replace_on_page;
+            let mut sent = if hold { 0 } else { self.entries.len() };
             self.spawn(async move {
+                let mut batch = Vec::new();
+                let mut next = pages.from.clone();
                 let result = session
-                    .list_folder(&bucket, &prefix, |entries| {
-                        let _ = tx.send(Msg::ListPage { generation, entries });
-                        ctx.request_repaint();
+                    .list_folder(&bucket, &prefix, pages, |entries, token| {
+                        batch.extend(entries);
+                        next = token;
+                        if !hold && batch.len() >= sent.clamp(1, 50 * PAGE_SIZE) {
+                            sent += batch.len();
+                            send(std::mem::take(&mut batch), next.clone());
+                        }
                     })
                     .await;
-                Msg::ListDone { generation, result: result.map(|()| false) }
-            });
-        }
+                if !hold || result.is_ok() {
+                    send(batch, next);
+                }
+                Msg::ListDone { generation, result }
+            })
+        };
+        self.list_task = Some(task);
     }
 
     /// Called when the search text changes.
@@ -1109,6 +1428,7 @@ impl App {
     /// Search result → its folder, with the item selected.
     fn reveal(&mut self, e: &Entry) {
         let Some(bucket) = self.bucket.clone() else { return };
+        self.reveal_key = Some(e.key.clone());
         self.go_to(bucket, parent_of(&e.key), true);
         self.selected.insert(e.key.clone());
     }
@@ -1187,6 +1507,9 @@ impl App {
     }
 
     fn upload_paths(&mut self, paths: Vec<PathBuf>) {
+        if self.deny_write() {
+            return;
+        }
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
             self.toast_error("Abra um bucket antes de enviar arquivos.");
             return;
@@ -1247,12 +1570,18 @@ impl App {
     }
 
     fn pick_and_upload_files(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         if let Some(files) = rfd::FileDialog::new().set_title("Enviar arquivos").pick_files() {
             self.upload_paths(files);
         }
     }
 
     fn pick_and_upload_folder(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         if let Some(dir) = rfd::FileDialog::new().set_title("Enviar pasta").pick_folder() {
             self.upload_paths(vec![dir]);
         }
@@ -1374,6 +1703,9 @@ impl App {
 
     /// ⌘⌫: move the selection to the trash, no questions asked (it can be undone).
     fn trash_selected(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         if self.in_trash() {
             self.ask_delete_selected();
             return;
@@ -1384,6 +1716,9 @@ impl App {
 
     /// Moves items of the open bucket to its trash.
     fn trash_keys(&mut self, keys: Vec<String>) {
+        if self.deny_write() {
+            return;
+        }
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
             return;
         };
@@ -1413,6 +1748,9 @@ impl App {
 
     /// In the trash: put the selected items back where they were.
     fn put_back_selected(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         let items = self.selected_entries();
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
             return;
@@ -1446,6 +1784,9 @@ impl App {
     }
 
     fn ask_empty_trash(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         let Some(bucket) = self.bucket.clone() else { return };
         self.confirm = Some(Confirm {
             title: "Esvaziar a Lixeira?".into(),
@@ -1456,6 +1797,9 @@ impl App {
     }
 
     fn undo_last(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         let Some(op) = self.undo.pop() else {
             self.toast_info("Nada para desfazer");
             return;
@@ -1499,6 +1843,9 @@ impl App {
 
     /// Delete for good, after asking.
     fn ask_delete_selected(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         let items = self.selected_entries();
         let Some(bucket) = self.bucket.clone() else {
             return;
@@ -1558,6 +1905,9 @@ impl App {
     }
 
     fn copy_selected(&mut self, cut: bool) {
+        if self.deny_write() {
+            return;
+        }
         let Some(bucket) = self.bucket.clone() else {
             return;
         };
@@ -1576,6 +1926,9 @@ impl App {
     }
 
     fn paste(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
             return;
         };
@@ -1633,7 +1986,7 @@ impl App {
 
     fn start_rename(&mut self) {
         let items = self.selected_entries();
-        if items.len() != 1 {
+        if items.len() != 1 || self.read_only() {
             return;
         }
         let it = &items[0];
@@ -1680,8 +2033,13 @@ impl App {
         self.selected.clear();
         self.selected.insert(dst.clone());
         let key = r.key;
+        let partial = self.next_page.is_some() || !self.searched.is_empty();
         let undo = UndoOp::Move { src_bucket: bucket.clone(), dst_bucket: bucket.clone(), items: vec![(key.clone(), dst.clone())] };
         self.job_undo(true, undo, async move {
+            // The name may be taken by an item that is not in the list.
+            if partial && session.exists(&bucket, &dst).await? {
+                anyhow::bail!("Já existe um item chamado \"{name}\".");
+            }
             session.copy_tree(&bucket, &key, &bucket, &dst, true).await?;
             Ok(String::new())
         });
@@ -1875,6 +2233,8 @@ impl App {
             versioning: self.versioning.take(),
             prefix: std::mem::take(&mut self.prefix),
             entries: std::mem::take(&mut self.entries),
+            next_page: self.next_page.take(),
+            stale: std::mem::take(&mut self.stale),
             filter: std::mem::take(&mut self.filter),
             sort: self.sort,
             selected: std::mem::take(&mut self.selected),
@@ -1889,11 +2249,13 @@ impl App {
     /// Brings a tab to the front: shows what it had and refreshes it.
     fn put_tab(&mut self, t: TabState) {
         // Results still arriving for the tab that left are dropped.
-        self.list_generation += 1;
-        self.listing = false;
+        self.stop_listing();
+        self.more_failed = false;
         self.replace_on_page = false;
         self.search_due = None;
         self.searched.clear();
+        self.next_page = t.next_page;
+        self.stale = t.stale;
         self.bucket = t.bucket;
         self.versioning = t.versioning;
         self.prefix = t.prefix;
@@ -1912,8 +2274,10 @@ impl App {
         self.rename = None;
         self.scroll_to = self.cursor;
         self.inspector.reset_for(None);
-        if self.bucket.is_some() {
+        if self.deep_search() {
             self.start_listing(true);
+        } else if self.bucket.is_some() {
+            self.auto_refresh();
         }
     }
 
@@ -1942,6 +2306,8 @@ impl App {
             versioning: None,
             prefix: String::new(),
             entries: Vec::new(),
+            next_page: None,
+            stale: false,
             filter: String::new(),
             sort,
             selected: HashSet::new(),
@@ -1995,6 +2361,9 @@ impl App {
     /// Items dropped on a folder: moved within a bucket, copied to another one
     /// (holding Alt/Option copies within a bucket too), like Finder.
     fn drop_items(&mut self, items: &DragItems, dst_bucket: String, dst_prefix: String) {
+        if self.deny_write() {
+            return;
+        }
         let Some(session) = self.session.clone() else { return };
         if dst_prefix == trash::PREFIX {
             if items.bucket == dst_bucket {
@@ -2098,7 +2467,7 @@ impl App {
 
     /// The thumbnail of an image, if it is ready; starts loading it if not.
     fn thumbnail(&mut self, e: &Entry) -> Option<egui::TextureHandle> {
-        if e.is_dir || e.size == 0 || e.size > THUMB_MAX || !matches!(preview_kind(&e.name), PreviewKind::Image) {
+        if !self.show_thumbnails || e.is_dir || e.size == 0 || e.size > THUMB_MAX || !matches!(preview_kind(&e.name), PreviewKind::Image) {
             return None;
         }
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
@@ -2139,6 +2508,16 @@ impl App {
             Msg::Thumb { id, result }
         });
         None
+    }
+
+    fn toggle_thumbnails(&mut self) {
+        self.show_thumbnails = !self.show_thumbnails;
+        // Drops the downloads still waiting for their turn. What is already
+        // loaded stays, so turning thumbnails back on does not fetch it again.
+        self.thumb_limit.close();
+        self.thumb_limit = Arc::new(tokio::sync::Semaphore::new(THUMB_DOWNLOADS));
+        self.thumbs.retain(|_, t| matches!(t, Thumb::Ready(_)));
+        self.save_ui_state();
     }
 
     fn set_view_mode(&mut self, mode: ViewMode) {
@@ -2234,6 +2613,10 @@ impl App {
     }
 
     fn run_confirmed(&mut self, action: ConfirmAction) {
+        if let ConfirmAction::RemoveAccount(id) = &action {
+            self.remove_account(id);
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -2295,6 +2678,7 @@ impl App {
                 });
             }
             ConfirmAction::RunSync => self.run_sync(),
+            ConfirmAction::RemoveAccount(_) => {} // handled above
         }
     }
 
@@ -2343,6 +2727,9 @@ impl App {
     }
 
     fn new_folder(&mut self) {
+        if self.deny_write() {
+            return;
+        }
         if self.bucket.is_none() || self.in_trash() {
             return;
         }
@@ -2371,6 +2758,9 @@ impl App {
     }
 
     fn set_versioning(&mut self, enable: bool) {
+        if self.deny_write() {
+            return;
+        }
         let (Some(session), Some(name)) = (self.session.clone(), self.bucket.clone()) else {
             return;
         };
@@ -2400,7 +2790,7 @@ impl App {
         if self.bucket.is_some() {
             self.sync = Some(SyncSheet {
                 local: String::new(),
-                direction: SyncDirection::LocalToRemote,
+                direction: if self.read_only() { SyncDirection::RemoteToLocal } else { SyncDirection::LocalToRemote },
                 delete_extra: false,
                 planning: false,
                 plan: None,
@@ -2469,6 +2859,12 @@ impl App {
                 }
                 if d.show.contains("accounts") {
                     self.open_accounts_sheet();
+                }
+                if d.show.contains("nothumbs") {
+                    self.toggle_thumbnails();
+                }
+                if d.show.contains("disconnected") {
+                    self.disconnect();
                 }
                 if d.show.contains("confirm") {
                     self.ask_delete_selected();
@@ -2540,7 +2936,8 @@ impl App {
         let has_bucket = self.bucket.is_some();
         let in_trash = self.in_trash();
         // Things you can add to a folder (not to the trash).
-        let can_add = has_bucket && !in_trash;
+        let ro = self.read_only();
+        let can_add = has_bucket && !in_trash && !ro;
 
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -2576,6 +2973,11 @@ impl App {
             if has_bucket {
                 title_resp.context_menu(|ui| self.path_menu(ui));
             }
+            if ro {
+                ui.add_space(6.0);
+                ui.label(RichText::new(icon::LOCK_SIMPLE).font(theme::ic(14.0)).color(p.secondary))
+                    .on_hover_text("Somente leitura: dá para ver e baixar, sem alterar nada");
+            }
             if self.listing || self.busy > 0 {
                 ui.add_space(6.0);
                 ui.add(egui::Spinner::new().size(12.0).color(p.tertiary));
@@ -2609,6 +3011,11 @@ impl App {
                 egui::Popup::menu(&more).show(|ui| {
                     ui.set_min_width(220.0);
                     self.actions_menu(ui, &sel);
+                    ui.separator();
+                    let check = if self.show_thumbnails { "✓" } else { "   " };
+                    if menu_item(ui, &format!("{check}  Miniaturas das imagens"), None) {
+                        self.toggle_thumbnails();
+                    }
                 });
                 ui.add_space(6.0);
                 let trash_tip = if in_trash {
@@ -2616,7 +3023,7 @@ impl App {
                 } else {
                     format!("Mover para a Lixeira  {}", sc(true, false, "⌫"))
                 };
-                if theme::tool_button(ui, icon::TRASH, &trash_tip, n_sel > 0).clicked() {
+                if theme::tool_button(ui, icon::TRASH, &trash_tip, n_sel > 0 && !ro).clicked() {
                     self.trash_selected();
                 }
                 if theme::tool_button(ui, icon::LINK, "Copiar link de compartilhamento…", single_file).clicked() {
@@ -2834,6 +3241,8 @@ impl App {
                                 theme::progress(ui, t.fraction(), 270.0, if paused { p.tertiary } else { p.accent });
                                 let detail = if status == Status::Queued {
                                     "Aguardando…".to_string()
+                                } else if paused && t.blocked() {
+                                    "Pausado — a conta está em somente leitura".to_string()
                                 } else if paused {
                                     format!("Pausado — {} de {}", fmt_size(done), fmt_size(total))
                                 } else if let Status::Retrying(n) = status {
@@ -2869,7 +3278,7 @@ impl App {
                                 self.transfers.cancel(t);
                             }
                             if status == Status::Paused {
-                                if theme::tool_button(ui, icon::PLAY_CIRCLE, "Retomar", true).clicked() {
+                                if theme::tool_button(ui, icon::PLAY_CIRCLE, "Retomar", !t.blocked()).clicked() {
                                     self.transfers.resume(t);
                                 }
                             } else if theme::tool_button(ui, icon::PAUSE_CIRCLE, "Pausar", true).clicked() {
@@ -2903,12 +3312,16 @@ impl App {
         let single = n == 1;
         let single_file = single && !sel[0].is_dir;
         let p = theme::palette(ui.ctx());
+        let ro = self.read_only();
         if self.in_trash() {
-            if n > 0 && menu_item(ui, "Pôr de volta", None) {
+            if n > 0 && !ro && menu_item(ui, "Pôr de volta", None) {
                 self.put_back_selected();
             }
             if single_file && menu_item(ui, "Visualização Rápida", Some("Espaço".into())) {
                 self.open_quicklook(&sel[0]);
+            }
+            if ro {
+                return;
             }
             if n > 0 {
                 ui.separator();
@@ -2922,7 +3335,7 @@ impl App {
             }
             return;
         }
-        if let Some(op) = self.undo.last() {
+        if let Some(op) = self.undo.last().filter(|_| !ro) {
             if menu_item(ui, op.label(), Some(sc(true, false, "Z"))) {
                 self.undo_last();
             }
@@ -2945,16 +3358,16 @@ impl App {
         if n > 0 && menu_item(ui, "Baixar…", None) {
             self.download_selected();
         }
-        if n > 0 {
+        if n > 0 && !ro {
             ui.separator();
         }
-        if single && menu_item(ui, "Renomear", Some(enter_label())) {
+        if single && !ro && menu_item(ui, "Renomear", Some(enter_label())) {
             self.start_rename();
         }
-        if n > 0 && menu_item(ui, "Copiar", Some(sc(true, false, "C"))) {
+        if n > 0 && !ro && menu_item(ui, "Copiar", Some(sc(true, false, "C"))) {
             self.copy_selected(false);
         }
-        if n > 0 && menu_item(ui, "Recortar", Some(sc(true, false, "X"))) {
+        if n > 0 && !ro && menu_item(ui, "Recortar", Some(sc(true, false, "X"))) {
             self.copy_selected(true);
         }
         if self.clip.is_some() {
@@ -2981,17 +3394,19 @@ impl App {
             self.ctx.copy_text(sel[0].key.clone());
             self.toast_info("Caminho copiado");
         }
-        ui.separator();
-        if menu_item(ui, "Nova pasta", Some(sc(true, true, "N"))) {
+        if n > 0 || !ro {
+            ui.separator();
+        }
+        if !ro && menu_item(ui, "Nova pasta", Some(sc(true, true, "N"))) {
             self.new_folder();
         }
-        if menu_item(ui, "Enviar arquivos…", Some(sc(true, true, "U"))) {
+        if !ro && menu_item(ui, "Enviar arquivos…", Some(sc(true, true, "U"))) {
             self.pick_and_upload_files();
         }
         if menu_item(ui, "Sincronizar pasta…", None) {
             self.open_sync_sheet();
         }
-        if n > 0 {
+        if n > 0 && !ro {
             ui.separator();
             if menu_item(ui, "Mover para a Lixeira", Some(delete_label())) {
                 self.trash_selected();
@@ -3030,8 +3445,17 @@ impl App {
         ui.add_space(8.0);
         theme::section_header(ui, "Conta");
         let current = self.account.and_then(|i| self.accounts.get(i)).cloned();
-        let label = current.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| "Adicionar conta…".into());
-        let resp = theme::sidebar_item(ui, icon::CLOUD, None, &label, false);
+        let label = match &current {
+            Some(a) => a.name.clone(),
+            None if self.accounts.is_empty() => "Adicionar conta…".into(),
+            None => "Escolher conta…".into(),
+        };
+        let glyph = match &current {
+            Some(a) if a.read_only => icon::LOCK_SIMPLE,
+            Some(_) => icon::CLOUD,
+            None => icon::CLOUD_SLASH,
+        };
+        let resp = theme::sidebar_item(ui, glyph, None, &label, false);
         {
             // Chevron to show this opens a menu.
             ui.painter().text(
@@ -3042,11 +3466,14 @@ impl App {
                 p.tertiary,
             );
         }
-        if current.is_none() && resp.clicked() {
-            self.open_accounts_sheet();
+        if self.accounts.is_empty() {
+            if resp.clicked() {
+                self.open_accounts_sheet();
+            }
         } else {
             let mut chosen = None;
             let mut manage = false;
+            let (mut reconnect, mut disconnect, mut toggle, mut remove) = (false, false, false, false);
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(resp.rect.width().max(200.0));
                 for (i, a) in self.accounts.iter().enumerate() {
@@ -3060,6 +3487,15 @@ impl App {
                     }
                 }
                 ui.separator();
+                if let Some(a) = &current {
+                    let check = if a.read_only { "✓" } else { "   " };
+                    toggle = menu_item(ui, &format!("{check}  Somente leitura"), None);
+                    ui.separator();
+                    reconnect = menu_item(ui, "Reconectar", None);
+                    disconnect = menu_item(ui, "Desconectar", None);
+                    remove = menu_item(ui, "Remover conta…", None);
+                    ui.separator();
+                }
                 if menu_item(ui, "Gerenciar contas…", Some(sc(true, false, ","))) {
                     manage = true;
                 }
@@ -3072,6 +3508,18 @@ impl App {
             if manage {
                 self.open_accounts_sheet();
             }
+            if toggle {
+                self.toggle_read_only();
+            }
+            if reconnect {
+                self.reconnect();
+            }
+            if disconnect {
+                self.disconnect();
+            }
+            if let Some(i) = self.account.filter(|_| remove) {
+                self.ask_remove_account(i);
+            }
         }
 
         ui.add_space(10.0);
@@ -3079,7 +3527,7 @@ impl App {
             theme::section_header(ui, "Buckets");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.session.is_some() {
-                    if ui
+                    if !self.read_only() && ui
                         .add(egui::Button::new(RichText::new(icon::PLUS).font(theme::ic(14.0)).color(p.secondary)).frame(false))
                         .on_hover_text("Novo bucket")
                         .clicked()
@@ -3108,10 +3556,16 @@ impl App {
             theme::search_field(ui, &mut self.bucket_filter, "Filtrar", ui.available_width());
             ui.add_space(4.0);
         }
-        if !self.buckets_loading && self.buckets.is_empty() {
+        if let Some(e) = &self.connection_error {
+            ui.label(RichText::new("Não foi possível conectar").small().color(p.danger)).on_hover_text(e);
+            if !self.buckets_loading && ui.link(RichText::new("Tentar de novo").small()).clicked() {
+                self.reconnect();
+            }
+        } else if !self.buckets_loading && self.buckets.is_empty() {
             ui.label(RichText::new("Nenhum bucket").small().color(p.tertiary));
         }
         let filter = self.bucket_filter.to_lowercase();
+        let ro = self.read_only();
         let mut open = None;
         let mut delete = None;
         let mut go_trash = false;
@@ -3147,6 +3601,9 @@ impl App {
                     if menu_item(ui, "Copiar nome", None) {
                         ui.ctx().copy_text(b.name.clone());
                     }
+                    if ro {
+                        return;
+                    }
                     ui.separator();
                     if ui
                         .add(egui::Button::new(RichText::new("Apagar bucket…").color(p.danger)).frame(false))
@@ -3173,7 +3630,7 @@ impl App {
                     if menu_item(ui, "Abrir", None) {
                         go_trash = true;
                     }
-                    if menu_item(ui, "Esvaziar Lixeira…", None) {
+                    if !ro && menu_item(ui, "Esvaziar Lixeira…", None) {
                         empty_trash = true;
                     }
                 });
@@ -3220,8 +3677,38 @@ impl App {
         });
     }
 
+    /// Shown while no account is connected but some are saved.
+    fn disconnected_state(&mut self, ui: &mut Ui) {
+        let p = theme::palette(ui.ctx());
+        let last = self.last_account_index();
+        let (mut reconnect, mut manage) = (false, false);
+        ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
+            ui.add_space((ui.available_height() * 0.30).max(20.0));
+            theme::big_icon(ui, icon::CLOUD_SLASH, 52.0, p.tertiary);
+            ui.add_space(6.0);
+            ui.label(RichText::new("Nenhuma conta conectada").font(theme::semibold(17.0)).color(p.text));
+            ui.label(RichText::new("Escolha uma conta na barra lateral para ver os buckets.").color(p.secondary));
+            ui.add_space(12.0);
+            if let Some(i) = last {
+                reconnect = theme::primary_button(ui, &format!("Reconectar a \"{}\"", self.accounts[i].name), true).clicked();
+                ui.add_space(4.0);
+            }
+            manage = theme::secondary_button(ui, "Gerenciar contas…").clicked();
+        });
+        if reconnect {
+            self.reconnect();
+        }
+        if manage {
+            self.open_accounts_sheet();
+        }
+    }
+
     fn file_list(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui.ctx());
+        if self.session.is_none() && !self.accounts.is_empty() {
+            self.disconnected_state(ui);
+            return;
+        }
         if self.session.is_none() {
             let mut add = false;
             ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
@@ -3249,14 +3736,18 @@ impl App {
         if self.in_trash() {
             self.trash_bar(ui);
         }
+        self.partial_bar(ui);
 
+        if self.view.is_empty() && !self.listing && self.next_page.is_some() && self.loads_by_scrolling() {
+            self.load_more(1); // a page may have nothing to show
+        }
         if self.view.is_empty() && !self.listing {
             if !self.filter.is_empty() {
                 Self::empty_state(ui, icon::MAGNIFYING_GLASS, &format!("Nenhum resultado para \"{}\"", self.filter), "");
             } else if self.in_trash() {
                 Self::empty_state(ui, icon::TRASH, "A Lixeira está vazia", "Itens apagados ficam aqui até você esvaziar a Lixeira.");
             } else {
-                Self::empty_state(ui, icon::FOLDER_OPEN, "Pasta vazia", "Arraste arquivos para cá ou clique em Enviar.");
+                Self::empty_state(ui, icon::FOLDER_OPEN, "Pasta vazia", if self.read_only() { "" } else { "Arraste arquivos para cá ou clique em Enviar." });
             }
             // Right-click on empty space still offers the folder actions.
             let resp = ui.interact(ui.max_rect(), ui.scope_id().with("empty_bg"), Sense::click());
@@ -3280,6 +3771,7 @@ impl App {
         let table_x = ui.available_rect_before_wrap().x_range();
         let list_focused_color = p.selection;
         let mut rename_done: Option<bool> = None;
+        let mut last_visible = 0;
         let deep = self.deep_search();
         let in_trash = self.in_trash();
         let bucket_name = self.bucket.clone().unwrap_or_default();
@@ -3357,6 +3849,7 @@ impl App {
                 body.ui_mut().painter().hline(table_x, top, Stroke::new(1.0, p.separator));
                 body.rows(row_height, n, |mut row| {
                     let vi = row.index();
+                    last_visible = last_visible.max(vi);
                     let e = &self.entries[self.view[vi]];
                     let selected = self.selected.contains(&e.key);
                     let cut = self.clip.as_ref().is_some_and(|c| c.cut && c.keys.contains(&e.key));
@@ -3471,6 +3964,7 @@ impl App {
             self.view_dirty = true;
         }
         self.run_item_actions(ui, actions, rename_done);
+        self.scrolled_to(last_visible);
 
         // Click on empty space below the rows clears the selection.
         let rest = ui.available_rect_before_wrap();
@@ -3490,6 +3984,52 @@ impl App {
         }
     }
 
+    /// Says when the list does not have everything, and offers to load it.
+    fn partial_bar(&mut self, ui: &mut Ui) {
+        let searching = !self.searched.is_empty();
+        if !self.stale && (self.next_page.is_none() || (searching && self.listing)) {
+            return;
+        }
+        let p = theme::palette(ui.ctx());
+        let n = group_digits(self.entries.len() as u64);
+        let (text, button) = if self.next_page.is_none() {
+            ("A lista pode estar desatualizada.".to_string(), None)
+        } else if searching {
+            ("A busca parou antes do fim do bucket para limitar o custo.".to_string(), Some("Continuar busca"))
+        } else if !self.filter.is_empty() {
+            (format!("Filtrando só os {n} itens carregados."), Some("Carregar tudo"))
+        } else if self.sort != (SortColumn::Name, true) {
+            (format!("Ordenando só os {n} itens carregados."), Some("Carregar tudo"))
+        } else {
+            (format!("{n} itens carregados. Role para ver mais."), Some("Carregar tudo"))
+        };
+        let (mut more, mut refresh) = (false, false);
+        ui.horizontal(|ui| {
+            ui.set_height(30.0);
+            ui.add_space(14.0);
+            ui.label(RichText::new(text).color(p.secondary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(14.0);
+                if let Some(b) = button {
+                    more = ui
+                        .add_enabled(!self.listing, egui::Button::new(b).small())
+                        .on_hover_text("Cada 1.000 itens são uma requisição cobrada pelo serviço.")
+                        .clicked();
+                }
+                if self.stale {
+                    refresh = ui.add_enabled(!self.listing, egui::Button::new("Atualizar").small()).clicked();
+                }
+            });
+        });
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, p.separator));
+        if refresh {
+            self.refresh_keep_selection();
+        } else if more {
+            self.load_more(if searching { SEARCH_PAGES } else { usize::MAX });
+        }
+    }
+
     /// The bar at the top of the trash, like Finder's.
     fn trash_bar(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui.ctx());
@@ -3501,7 +4041,7 @@ impl App {
             ui.label(RichText::new("Itens apagados deste bucket ficam aqui até você esvaziar a Lixeira.").color(p.secondary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
-                empty = ui.add_enabled(!self.entries.is_empty(), egui::Button::new("Esvaziar")).clicked();
+                empty = ui.add_enabled(!self.entries.is_empty() && !self.read_only(), egui::Button::new("Esvaziar")).clicked();
             });
         });
         let r = ui.available_rect_before_wrap();
@@ -3541,7 +4081,7 @@ impl App {
                         self.select_only(vi);
                     }
                     if let Some(bucket) = self.bucket.clone() {
-                        if !self.in_trash() {
+                        if !self.in_trash() && !self.read_only() {
                             let keys = self.selected_entries().into_iter().map(|e| e.key).collect();
                             egui::DragAndDrop::set_payload(ui.ctx(), DragItems { bucket, keys });
                         }
@@ -3623,10 +4163,7 @@ impl App {
                         ui.add(egui::Spinner::new().size(12.0).color(p.tertiary));
                     } else {
                         let n = self.view.len();
-                        let mut text = if n == 1 { "1 resultado".to_string() } else { format!("{} resultados", group_digits(n as u64)) };
-                        if self.search_truncated {
-                            text.push_str(" (mostrando os primeiros)");
-                        }
+                        let text = if n == 1 { "1 resultado".to_string() } else { format!("{} resultados", group_digits(n as u64)) };
                         ui.label(RichText::new(text).color(p.secondary));
                     }
                 }
@@ -3677,7 +4214,9 @@ impl App {
         let mut actions = Vec::new();
         let mut rename_done = None;
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        let mut last_visible = 0;
         let out = area.show_rows(ui, cell_h, rows, |ui, range| {
+            last_visible = range.end * cols;
             for r in range {
                 ui.horizontal(|ui| {
                     ui.add_space(pad);
@@ -3714,6 +4253,7 @@ impl App {
         });
         self.grid_scroll = (out.state.clamped_offset().y, out.inner_rect.height());
         self.run_item_actions(ui, actions, rename_done);
+        self.scrolled_to(last_visible);
     }
 
     /// One item of the icon view: a big icon or thumbnail with the name under it.
@@ -3778,6 +4318,9 @@ impl App {
         if self.cursor.is_none() && !self.view.is_empty() {
             let first = self.selected_entries().first().and_then(|e| self.view.iter().position(|&i| self.entries[i].key == e.key));
             self.select_only(first.unwrap_or(0));
+        }
+        if let Some(c) = self.cursor {
+            self.scrolled_to(c);
         }
         let Some(e) = self.cursor.and_then(|c| self.view.get(c)).map(|&i| self.entries[i].clone()) else {
             return;
@@ -4003,7 +4546,8 @@ impl App {
                 if self.bucket.is_some() {
                     let n = self.view.len();
                     let total: u64 = self.view.iter().map(|&i| self.entries[i].size).sum();
-                    let items = if n == 1 { "1 item".to_string() } else { format!("{n} itens") };
+                    let more = if self.next_page.is_some() { "+" } else { "" };
+                    let items = if n == 1 && more.is_empty() { "1 item".to_string() } else { format!("{n}{more} itens") };
                     let text = if self.in_trash() {
                         // Sizes are not known in the trash listing.
                         if self.selected.is_empty() { items } else { format!("{} de {items} selecionado(s)", self.selected.len()) }
@@ -4090,7 +4634,7 @@ impl App {
         let folders = self.entries.len() - files;
         let total: u64 = self.entries.iter().map(|e| e.size).sum();
         info_grid(ui, p, "bucket_info", |row| {
-            row("Nesta pasta", format!("{files} arquivo(s), {folders} pasta(s)"));
+            row(if self.next_page.is_some() { "Carregados" } else { "Nesta pasta" }, format!("{files} arquivo(s), {folders} pasta(s)"));
             row("Tamanho", fmt_size(total));
             if let Some(a) = self.account.and_then(|i| self.accounts.get(i)) {
                 match a.kind {
@@ -4115,7 +4659,8 @@ impl App {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let mut on = self.versioning.as_deref() == Some("Enabled");
-                if self.versioning.is_some() && theme::switch(ui, &mut on).changed() {
+                let ro = self.read_only();
+                if self.versioning.is_some() && ui.add_enabled_ui(!ro, |ui| theme::switch(ui, &mut on)).inner.changed() {
                     self.set_versioning(on);
                 }
             });
@@ -4127,6 +4672,7 @@ impl App {
     }
 
     fn inspector_file(&mut self, ui: &mut Ui, p: &Palette, e: &Entry) {
+        let ro = self.read_only();
         let (g, c) = theme::file_glyph(&e.name);
         inspector_header(ui, p, g, c, false, &e.name, &format!("{} — {}", theme::kind_label(&e.name, false), fmt_size(e.size)));
         ui.add_space(12.0);
@@ -4190,6 +4736,9 @@ impl App {
                     ui.add(egui::Spinner::new().color(p.tertiary));
                     return;
                 }
+                if ro {
+                    ui.disable();
+                }
                 let mut save = false;
                 let ed = &mut self.inspector.edit;
                 let w = ui.available_width();
@@ -4233,7 +4782,7 @@ impl App {
                         }
                     }
                 });
-                if save {
+                if save && !self.deny_write() {
                     if let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) {
                         let edit = self.inspector.edit.clone();
                         self.inspector.props = Some(edit.clone());
@@ -4262,7 +4811,7 @@ impl App {
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let mut on = public;
-                        if theme::switch(ui, &mut on).changed() {
+                        if ui.add_enabled_ui(!ro, |ui| theme::switch(ui, &mut on)).inner.changed() {
                             self.set_public(e.key.clone(), on);
                         }
                     });
@@ -4294,7 +4843,7 @@ impl App {
                 if versions.len() <= 1 && self.versioning.as_deref() != Some("Enabled") {
                     ui.label(RichText::new("O versionamento está desativado neste bucket.").color(p.secondary));
                     ui.add_space(6.0);
-                    if ui.link("Ativar versionamento").clicked() {
+                    if !ro && ui.link("Ativar versionamento").clicked() {
                         self.set_versioning(true);
                     }
                     return;
@@ -4315,11 +4864,14 @@ impl App {
                             ui.label(RichText::new(sub).small().color(p.secondary));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let more = theme::tool_button(ui, icon::DOTS_THREE, "", true);
+                            let more = theme::tool_button(ui, icon::DOTS_THREE, "", !(ro && v.is_delete_marker));
                             egui::Popup::menu(&more).show(|ui| {
                                 ui.set_min_width(180.0);
                                 if !v.is_delete_marker && menu_item(ui, "Baixar esta versão…", None) {
                                     download = Some(v.version_id.clone());
+                                }
+                                if ro {
+                                    return;
                                 }
                                 if !v.is_latest && !v.is_delete_marker && menu_item(ui, "Restaurar como atual", None) {
                                     restore = Some(v.version_id.clone());
@@ -4340,6 +4892,9 @@ impl App {
     }
 
     fn set_public(&mut self, key: String, public: bool) {
+        if self.deny_write() {
+            return;
+        }
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
             return;
         };
@@ -4477,6 +5032,9 @@ impl App {
         }
         if pressed(M::COMMAND, Key::A) {
             self.selected = self.view.iter().map(|&i| self.entries[i].key.clone()).collect();
+            if self.next_page.is_some() {
+                self.toast_info("Só os itens já carregados foram selecionados. Use \"Carregar tudo\" para incluir o resto.");
+            }
         }
         // The more specific shortcuts first: extra modifiers still match the plain ones.
         if pressed(M::COMMAND | M::ALT, Key::Backspace) || pressed(M::SHIFT, Key::Delete) {
@@ -4493,7 +5051,7 @@ impl App {
                 self.set_view_mode(mode);
             }
         }
-        if pressed(M::NONE, Key::Enter) || pressed(M::NONE, Key::F2) {
+        if (pressed(M::NONE, Key::Enter) || pressed(M::NONE, Key::F2)) && !self.selected.is_empty() && !self.deny_write() {
             self.start_rename();
         }
         if pressed(M::NONE, Key::Backspace) {
@@ -4646,6 +5204,7 @@ impl App {
             painter.rect_filled(screen, 0.0, p.accent.gamma_multiply(0.10));
             painter.rect_stroke(screen.shrink(6.0), CornerRadius::same(12), Stroke::new(3.0, p.accent), egui::StrokeKind::Inside);
             let text = match &self.bucket {
+                _ if self.read_only() => "Esta conta está em somente leitura".to_string(),
                 Some(b) => format!("Enviar para {}", if self.prefix.is_empty() { b.clone() } else { self.prefix.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string() }),
                 None => "Abra um bucket para enviar arquivos".to_string(),
             };
@@ -4793,7 +5352,7 @@ impl App {
                             d.selected = d.list.len() - 1;
                             d.test_result = None;
                         }
-                        if theme::tool_button(ui, icon::MINUS, "Remover conta", !d.list.is_empty()).clicked() {
+                        if theme::tool_button(ui, icon::MINUS, "Remover conta do Any Browser", !d.list.is_empty()).clicked() {
                             d.list.remove(d.selected);
                             d.selected = d.selected.min(d.list.len().saturating_sub(1));
                             d.test_result = None;
@@ -4844,6 +5403,10 @@ impl App {
                             ui.checkbox(&mut a.path_style, "Endereço no estilo caminho (path-style)");
                         });
                     }
+                    theme::form_row(ui, "", lw, |ui| {
+                        ui.checkbox(&mut a.read_only, "Somente leitura")
+                            .on_hover_text("Permite ver e baixar. Não deixa enviar, renomear, criar nem apagar.");
+                    });
                     ui.add_space(8.0);
                     theme::form_row(ui, "", lw, |ui| {
                         if ui.add_enabled(!d.testing, egui::Button::new("Testar conexão")).clicked() {
@@ -4860,7 +5423,12 @@ impl App {
                                 Err(e) => (egui_phosphor::fill::WARNING_CIRCLE, p.danger, e.as_str()),
                             };
                             ui.label(RichText::new(g).font(theme::icon_fill(14.0)).color(c));
-                            ui.add(egui::Label::new(RichText::new(t).small().color(p.secondary)).wrap());
+                            // Some servers answer with pages of text.
+                            ui.vertical(|ui| {
+                                egui::ScrollArea::vertical().max_height(TEST_RESULT_MAX).show(ui, |ui| {
+                                    ui.add(egui::Label::new(RichText::new(t).small().color(p.secondary)).wrap());
+                                });
+                            });
                         });
                     }
                     ui.add_space(6.0);
@@ -4874,7 +5442,7 @@ impl App {
                 });
             });
             ui.add_space(14.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            theme::sheet_footer(ui, |ui| {
                 if theme::primary_button(ui, "Salvar", true).clicked() {
                     save = true;
                 }
@@ -4900,26 +5468,10 @@ impl App {
             let selected = d.selected;
             match accounts::save(&mut list) {
                 Ok(()) => {
-                    for old in &self.accounts {
-                        if !list.iter().any(|a| a.id == old.id) {
-                            accounts::forget_secret(&old.id);
-                        }
-                    }
                     let plain = list.iter().any(|a| a.secret_in_plain_text());
-                    self.accounts = list;
+                    let old = std::mem::replace(&mut self.accounts, list);
                     self.accounts_sheet = None;
-                    match self.accounts.get(selected).map(|a| a.id.clone()).and_then(|id| self.accounts.iter().position(|a| a.id == id)) {
-                        Some(i) => self.connect(i),
-                        None => {
-                            self.account = None;
-                            self.session = None;
-                            self.buckets.clear();
-                            self.bucket = None;
-                            self.entries.clear();
-                            self.view.clear();
-                            self.view_dirty = true;
-                        }
-                    }
+                    self.accounts_changed(old, Some(selected));
                     if plain {
                         self.toast_error("Cofre de senhas indisponível: a secret key foi salva no arquivo de configuração.");
                     }
@@ -4959,7 +5511,7 @@ impl App {
                 done = true;
             }
             ui.add_space(14.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            theme::sheet_footer(ui, |ui| {
                 if theme::primary_button(ui, &inp.button, !inp.value.trim().is_empty()).clicked() {
                     done = true;
                 }
@@ -4996,7 +5548,7 @@ impl App {
                 });
             });
             ui.add_space(16.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            theme::sheet_footer(ui, |ui| {
                 if theme::destructive_button(ui, &c.button).clicked() {
                     yes = true;
                 }
@@ -5059,7 +5611,7 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new("Qualquer pessoa com o link pode baixar o arquivo até ele expirar.").small().color(p.tertiary));
             ui.add_space(14.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            theme::sheet_footer(ui, |ui| {
                 if theme::primary_button(ui, "Copiar link", s.url.is_some()).clicked() {
                     copy = s.url.clone();
                 }
@@ -5086,6 +5638,7 @@ impl App {
     }
 
     fn sync_sheet(&mut self, ctx: &egui::Context) {
+        let ro = self.read_only();
         let Some(s) = &mut self.sync else { return };
         let p = theme::palette(ctx);
         let mut analyze = false;
@@ -5109,6 +5662,10 @@ impl App {
                 ui.label(RichText::new(remote.as_str()).color(p.secondary));
             });
             theme::form_row(ui, "Direção:", lw, |ui| {
+                if ro {
+                    ui.label(RichText::new("Bucket → Computador (conta somente leitura)").color(p.secondary));
+                    return;
+                }
                 let mut d = s.direction;
                 if theme::segmented(ui, &mut d, &[(SyncDirection::LocalToRemote, "Computador → Bucket"), (SyncDirection::RemoteToLocal, "Bucket → Computador")]) {
                     s.direction = d;
@@ -5165,7 +5722,7 @@ impl App {
                 }
             }
             ui.add_space(14.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            theme::sheet_footer(ui, |ui| {
                 let ready = s.plan.as_ref().is_some_and(|p| !p.is_empty());
                 if ready {
                     if theme::primary_button(ui, "Sincronizar", true).clicked() {
@@ -5364,6 +5921,23 @@ impl eframe::App for App {
 
 // ---------------------------------------------------------------------------
 // helpers
+
+/// Which account to connect to after the account list was edited: a new one
+/// that is selected, the open one if how it connects changed, or, with none
+/// open, the selected one if it was changed. `None` leaves things as they are.
+fn connect_after_edit(old: &[Account], new: &[Account], current: Option<&str>, selected: Option<usize>) -> Option<usize> {
+    let changed = |i: &usize| !old.iter().any(|o| o.same_connection(&new[*i]));
+    let selected = selected.filter(|&i| i < new.len());
+    if let Some(i) = selected.filter(|&i| !old.iter().any(|o| o.id == new[i].id)) {
+        return Some(i);
+    }
+    match current.and_then(|id| new.iter().position(|a| a.id == id)) {
+        Some(i) => Some(i).filter(changed),
+        // The open account was just removed: do not jump to another one.
+        None if current.is_some() => None,
+        None => selected.filter(changed),
+    }
+}
 
 /// Turns clicks on an item into actions, the same way in every view.
 fn item_response(resp: &egui::Response, vi: usize, selected: bool, n_selected: usize, renaming: bool, actions: &mut Vec<ItemAction>) {
@@ -5684,6 +6258,64 @@ mod ui_tests {
         assert_eq!(fmt_size(999), "999 bytes");
         assert_eq!(fmt_size(1500), "1,5 KB");
         assert_eq!(fmt_size(20_971_643), "21 MB");
+    }
+
+    fn account(id: &str) -> Account {
+        Account { id: id.into(), access_key: "k".into(), secret: "s".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn connects_only_when_needed() {
+        let old = vec![account("a"), account("b")];
+        // Nothing changed, another account selected: stay.
+        assert_eq!(connect_after_edit(&old, &old, Some("a"), Some(1)), None);
+        assert_eq!(connect_after_edit(&old, &old, None, Some(1)), None);
+        // Name and read-only do not need a new connection.
+        let mut new = old.clone();
+        new[0].name = "Outro nome".into();
+        new[0].read_only = true;
+        assert_eq!(connect_after_edit(&old, &new, Some("a"), Some(0)), None);
+        // The open account's key changed, whatever is selected.
+        new[0].secret = "other".into();
+        assert_eq!(connect_after_edit(&old, &new, Some("a"), Some(1)), Some(0));
+        // Disconnected: connect to the account that was edited.
+        assert_eq!(connect_after_edit(&old, &new, None, Some(0)), Some(0));
+        // A new account.
+        new.push(account("c"));
+        assert_eq!(connect_after_edit(&old, &new, Some("b"), Some(2)), Some(2));
+        // The open account was removed; the list may be empty.
+        assert_eq!(connect_after_edit(&old, &old[1..], Some("a"), Some(0)), None);
+        assert_eq!(connect_after_edit(&old, &[], Some("a"), Some(0)), None);
+    }
+
+    /// A sheet that grew for a long error goes back to its size without it.
+    #[test]
+    fn sheet_shrinks_back() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let height = |extra: f32| {
+            let mut h = 0.0;
+            for _ in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 900.0))),
+                    ..Default::default()
+                };
+                let mut out = 0.0;
+                let output = ctx.run_ui(input, |ui| {
+                    let r = App::sheet(ui.ctx(), "test", 300.0, |ui| {
+                        ui.add_space(100.0 + extra);
+                        theme::sheet_footer(ui, |ui| ui.button("Salvar"));
+                    });
+                    out = r.response.rect.height();
+                });
+                output.drop_without_applying_deltas();
+                h = out;
+            }
+            h
+        };
+        let small = height(0.0);
+        assert!(height(400.0) >= small + 399.0);
+        assert!((height(0.0) - small).abs() < 1.0);
     }
 
     #[test]

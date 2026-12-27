@@ -28,6 +28,9 @@ pub struct Account {
     pub access_key: String,
     #[serde(default)]
     pub path_style: bool,
+    /// Only browse and download: nothing in the buckets can be changed.
+    #[serde(default)]
+    pub read_only: bool,
     /// Only set when the system keyring could not be used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_plain: Option<String>,
@@ -48,6 +51,29 @@ impl Account {
 
     pub fn secret_in_plain_text(&self) -> bool {
         self.secret_plain.is_some()
+    }
+
+    /// Whether both connect the same way (the name and the read-only switch
+    /// can change without connecting again).
+    pub fn same_connection(&self, other: &Account) -> bool {
+        self.id == other.id
+            && self.kind == other.kind
+            && self.endpoint == other.endpoint
+            && self.region == other.region
+            && self.access_key == other.access_key
+            && self.path_style == other.path_style
+            && self.secret == other.secret
+    }
+
+    /// Reads the secret key from where it was saved. Leaves it empty when the
+    /// keyring is locked, so connecting again later can try once more.
+    pub fn load_secret(&mut self) {
+        self.secret = match &self.secret_plain {
+            Some(s) => s.clone(),
+            None => keyring_entry(&self.id)
+                .and_then(|e| e.get_password())
+                .unwrap_or_default(),
+        };
     }
 }
 
@@ -80,12 +106,7 @@ pub fn load() -> Result<Vec<Account>> {
     let file: AccountsFile = serde_json::from_str(&text).context("accounts.json inválido")?;
     let mut accounts = file.accounts;
     for a in &mut accounts {
-        a.secret = match &a.secret_plain {
-            Some(s) => s.clone(),
-            None => keyring_entry(&a.id)
-                .and_then(|e| e.get_password())
-                .unwrap_or_default(),
-        };
+        a.load_secret();
     }
     Ok(accounts)
 }
@@ -94,6 +115,11 @@ pub fn load() -> Result<Vec<Account>> {
 /// secret is stored in the JSON file instead (and `secret_plain` is set).
 pub fn save(accounts: &mut [Account]) -> Result<()> {
     for a in accounts.iter_mut() {
+        // Empty usually means the keyring was locked when the app started:
+        // do not overwrite the secret it still holds.
+        if a.secret.is_empty() {
+            continue;
+        }
         let stored = keyring_entry(&a.id).and_then(|e| e.set_password(&a.secret));
         a.secret_plain = match stored {
             Ok(()) => None,
