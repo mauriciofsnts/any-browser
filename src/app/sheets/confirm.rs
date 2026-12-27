@@ -3,49 +3,21 @@
 use crate::app::state::ConfirmAction;
 use crate::app::{App, Msg};
 use crate::core::trash;
-use crate::ui::theme;
 use crate::ui::widgets;
-use eframe::egui::{self, Key, RichText};
+use eframe::egui;
 use std::collections::HashSet;
 
 impl App {
     pub(super) fn confirm_sheet(&mut self, ctx: &egui::Context) {
         let Some(c) = &self.confirm else { return };
-        let p = theme::palette(ctx);
-        let mut yes = false;
-        let mut no = false;
-        widgets::sheet(ctx, "confirm", 380.0, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.label(RichText::new(egui_phosphor::fill::WARNING).font(theme::icon_fill(40.0)).color(p.warning));
-                ui.add_space(8.0);
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(&c.title).font(theme::bold(14.0)).color(p.text)).wrap());
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new(&c.text).color(p.secondary)).wrap());
-                });
-            });
-            ui.add_space(16.0);
-            widgets::sheet_footer(ui, |ui| {
-                if widgets::destructive_button(ui, &c.button).clicked() {
-                    yes = true;
+        match widgets::confirm(ctx, &c.title, &c.text, &c.button) {
+            Some(true) => {
+                if let Some(c) = self.confirm.take() {
+                    self.run_confirmed(c.action);
                 }
-                if widgets::secondary_button(ui, "Cancelar").clicked() {
-                    no = true;
-                }
-            });
-        });
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            no = true;
-        }
-        if ctx.input(|i| i.key_pressed(Key::Enter)) {
-            yes = true;
-        }
-        if yes {
-            if let Some(c) = self.confirm.take() {
-                self.run_confirmed(c.action);
             }
-        } else if no {
-            self.confirm = None;
+            Some(false) => self.confirm = None,
+            None => {}
         }
     }
 
