@@ -1,0 +1,602 @@
+//! Uploading, downloading, copying, renaming, trashing and undoing.
+
+use super::browse::parent_of;
+use super::state::{Clip, Confirm, ConfirmAction, Input, InputAction, Rename, UndoOp};
+use super::{App, Msg};
+use crate::core::local_files;
+use crate::core::s3::Entry;
+use crate::core::transfer::Direction;
+use crate::core::trash;
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+impl App {
+    pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>) {
+        if self.deny_write() {
+            return;
+        }
+        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
+            self.toast_error("Abra um bucket antes de enviar arquivos.");
+            return;
+        };
+        let prefix = self.prefix.clone();
+        let manager = self.transfers.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn_blocking(move || {
+            let mut n = 0;
+            for path in paths {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if path.is_dir() {
+                    for (file, rel, size, _) in local_files::walk_local(&path) {
+                        manager.enqueue(
+                            session.clone(),
+                            Direction::Upload,
+                            bucket.clone(),
+                            format!("{prefix}{name}/{rel}"),
+                            file,
+                            size,
+                            None,
+                            false,
+                        );
+                        n += 1;
+                    }
+                } else if path.is_file() {
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    manager.enqueue(
+                        session.clone(),
+                        Direction::Upload,
+                        bucket.clone(),
+                        format!("{prefix}{name}"),
+                        path,
+                        size,
+                        None,
+                        false,
+                    );
+                    n += 1;
+                }
+            }
+            let _ = tx.send(Msg::Job {
+                result: Ok(match n {
+                    0 => String::new(),
+                    1 => "Enviando 1 arquivo".into(),
+                    n => format!("Enviando {n} arquivos"),
+                }),
+                refresh: false,
+                refresh_buckets: false,
+                undo: None,
+            });
+            ctx.request_repaint();
+        });
+        self.busy += 1;
+    }
+
+    pub(super) fn pick_and_upload_files(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        if let Some(files) = rfd::FileDialog::new().set_title("Enviar arquivos").pick_files() {
+            self.upload_paths(files);
+        }
+    }
+
+    pub(super) fn pick_and_upload_folder(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        if let Some(dir) = rfd::FileDialog::new().set_title("Enviar pasta").pick_folder() {
+            self.upload_paths(vec![dir]);
+        }
+    }
+
+    /// Double-click / ⌘O on a file: download to a temp folder and open it.
+    pub(super) fn open_file(&mut self, entry: &Entry) {
+        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
+            return;
+        };
+        let dir = std::env::temp_dir()
+            .join("any-browser")
+            .join(format!("{:x}", chrono::Utc::now().timestamp_millis()));
+        let Some(path) = local_files::safe_local_path(&dir, &entry.name) else {
+            return;
+        };
+        self.transfers.enqueue(
+            session,
+            Direction::Download,
+            bucket,
+            entry.key.clone(),
+            path,
+            entry.size,
+            None,
+            true,
+        );
+        self.toast_info(format!("Abrindo \"{}\"…", entry.name));
+    }
+
+    pub(super) fn open_entry(&mut self, entry: Entry) {
+        if trash::is_trash_key(&entry.key) {
+            self.toast_info("Para abrir este item, ponha-o de volta primeiro.");
+            return;
+        }
+        if entry.is_dir {
+            self.navigate(entry.key);
+        } else {
+            self.open_file(&entry);
+        }
+    }
+
+    pub(super) fn download_selected(&mut self) {
+        let items = self.selected_entries();
+        if items.is_empty() {
+            return;
+        }
+        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
+            return;
+        };
+        if items.len() == 1 && !items[0].is_dir {
+            let item = &items[0];
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Salvar como")
+                .set_file_name(&item.name)
+                .save_file()
+            {
+                self.transfers.enqueue(
+                    session,
+                    Direction::Download,
+                    bucket,
+                    item.key.clone(),
+                    path,
+                    item.size,
+                    None,
+                    false,
+                );
+                self.toast_info(format!("Baixando \"{}\"", item.name));
+            }
+            return;
+        }
+        let Some(dir) = rfd::FileDialog::new().set_title("Baixar para…").pick_folder() else {
+            return;
+        };
+        let manager = self.transfers.clone();
+        self.job(false, false, async move {
+            let mut n = 0;
+            for item in items {
+                if item.is_dir {
+                    let root = dir.join(&item.name);
+                    for o in session.list_all(&bucket, &item.key).await? {
+                        if o.key.ends_with('/') {
+                            continue;
+                        }
+                        let rel = &o.key[item.key.len()..];
+                        if let Some(local) = local_files::safe_local_path(&root, rel) {
+                            manager.enqueue(
+                                session.clone(),
+                                Direction::Download,
+                                bucket.clone(),
+                                o.key.clone(),
+                                local,
+                                o.size,
+                                None,
+                                false,
+                            );
+                            n += 1;
+                        }
+                    }
+                } else if let Some(local) = local_files::safe_local_path(&dir, &item.name) {
+                    manager.enqueue(
+                        session.clone(),
+                        Direction::Download,
+                        bucket.clone(),
+                        item.key.clone(),
+                        local,
+                        item.size,
+                        None,
+                        false,
+                    );
+                    n += 1;
+                }
+            }
+            Ok(match n {
+                1 => "Baixando 1 arquivo".into(),
+                n => format!("Baixando {n} arquivos"),
+            })
+        });
+    }
+
+    /// ⌘⌫: move the selection to the trash, no questions asked (it can be undone).
+    pub(super) fn trash_selected(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        if self.in_trash() {
+            self.ask_delete_selected();
+            return;
+        }
+        let keys = self.selected_entries().into_iter().map(|e| e.key).collect();
+        self.trash_keys(keys);
+    }
+
+    /// Moves items of the open bucket to its trash.
+    pub(super) fn trash_keys(&mut self, keys: Vec<String>) {
+        if self.deny_write() {
+            return;
+        }
+        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
+            return;
+        };
+        if keys.is_empty() || keys.iter().any(|k| trash::is_trash_key(k)) {
+            return;
+        }
+        let millis = chrono::Utc::now().timestamp_millis();
+        let mut pairs = Vec::new();
+        for k in &keys {
+            self.trash_seq += 1;
+            pairs.push((k.clone(), trash::trash_key(k, millis, self.trash_seq)));
+        }
+        let gone: HashSet<&String> = pairs.iter().map(|p| &p.0).collect();
+        self.entries.retain(|e| !gone.contains(&e.key));
+        self.selected.clear();
+        self.view_dirty = true;
+        self.rebuild_view();
+        let n = pairs.len();
+        let undo = UndoOp::Trash { bucket: bucket.clone(), items: pairs.clone() };
+        self.job_undo(true, undo, async move {
+            for (original, in_trash) in &pairs {
+                session.copy_tree(&bucket, original, &bucket, in_trash, true).await?;
+            }
+            Ok(if n == 1 { "1 item movido para a Lixeira".into() } else { format!("{n} itens movidos para a Lixeira") })
+        });
+    }
+
+    /// In the trash: put the selected items back where they were.
+    pub(super) fn put_back_selected(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        let items = self.selected_entries();
+        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
+            return;
+        };
+        let pairs: Vec<(String, String)> = items
+            .iter()
+            .filter_map(|e| trash::parse(&e.key).map(|(orig, _)| (e.key.clone(), orig)))
+            .collect();
+        if pairs.is_empty() {
+            return;
+        }
+        let gone: HashSet<&String> = pairs.iter().map(|p| &p.0).collect();
+        self.entries.retain(|e| !gone.contains(&e.key));
+        self.selected.clear();
+        self.view_dirty = true;
+        self.rebuild_view();
+        let n = pairs.len();
+        self.job(true, false, async move {
+            for (in_trash, original) in &pairs {
+                // Never overwrite something that took its place.
+                let taken = if original.ends_with('/') {
+                    !session.list_all(&bucket, original).await?.is_empty()
+                } else {
+                    session.head(&bucket, original).await.is_ok()
+                };
+                let dst = if taken { copy_name(original) } else { original.clone() };
+                session.copy_tree(&bucket, in_trash, &bucket, &dst, true).await?;
+            }
+            Ok(if n == 1 { "1 item posto de volta".into() } else { format!("{n} itens postos de volta") })
+        });
+    }
+
+    pub(super) fn ask_empty_trash(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        let Some(bucket) = self.bucket.clone() else { return };
+        self.confirm = Some(Confirm {
+            title: "Esvaziar a Lixeira?".into(),
+            text: format!("Os itens na Lixeira de \"{bucket}\" serão apagados para sempre. Esta ação não pode ser desfeita."),
+            button: "Esvaziar".into(),
+            action: ConfirmAction::EmptyTrash(bucket),
+        });
+    }
+
+    pub(super) fn undo_last(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        let Some(op) = self.undo.pop() else {
+            self.toast_info("Nada para desfazer");
+            return;
+        };
+        let Some(session) = self.session.clone() else { return };
+        let millis = chrono::Utc::now().timestamp_millis();
+        let seq = self.trash_seq;
+        if let UndoOp::Copy { keys, .. } = &op {
+            self.trash_seq += keys.len();
+        }
+        self.job(true, false, async move {
+            match op {
+                UndoOp::Trash { bucket, items } => {
+                    for (original, in_trash) in &items {
+                        session.copy_tree(&bucket, in_trash, &bucket, original, true).await?;
+                    }
+                    Ok(if items.len() == 1 { "1 item restaurado".into() } else { format!("{} itens restaurados", items.len()) })
+                }
+                UndoOp::Move { src_bucket, dst_bucket, items } => {
+                    for (from, to) in &items {
+                        session.copy_tree(&dst_bucket, to, &src_bucket, from, true).await?;
+                    }
+                    Ok("Desfeito".into())
+                }
+                UndoOp::Copy { bucket, keys } => {
+                    for (i, k) in keys.iter().enumerate() {
+                        session.copy_tree(&bucket, k, &bucket, &trash::trash_key(k, millis, seq + i + 1), true).await?;
+                    }
+                    Ok("Cópia desfeita; as cópias foram para a Lixeira".into())
+                }
+                UndoOp::NewFolder { bucket, key } => {
+                    if session.list_all(&bucket, &key).await?.iter().any(|o| o.key != key) {
+                        anyhow::bail!("A pasta não está mais vazia; mova-a para a Lixeira se quiser apagá-la.");
+                    }
+                    session.delete_keys(&bucket, &[key]).await?;
+                    Ok("Pasta removida".into())
+                }
+            }
+        });
+    }
+
+    /// Delete for good, after asking.
+    pub(super) fn ask_delete_selected(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        let items = self.selected_entries();
+        let Some(bucket) = self.bucket.clone() else {
+            return;
+        };
+        if items.is_empty() {
+            return;
+        }
+        if self.in_trash() {
+            let keys: Vec<String> = items.iter().filter_map(|e| trash::item_folder(&e.key)).collect();
+            let title = if items.len() == 1 {
+                format!("Apagar \"{}\" para sempre?", items[0].name)
+            } else {
+                format!("Apagar {} itens para sempre?", items.len())
+            };
+            self.confirm = Some(Confirm {
+                title,
+                text: "Esta ação não pode ser desfeita.".into(),
+                button: "Apagar".into(),
+                action: ConfirmAction::DeleteKeys { bucket, keys },
+            });
+            return;
+        }
+        let (title, text) = if items.len() == 1 {
+            let it = &items[0];
+            if it.is_dir {
+                (
+                    format!("Apagar a pasta \"{}\"?", it.name),
+                    "A pasta e tudo o que há dentro dela serão apagados. Esta ação não pode ser desfeita.".to_string(),
+                )
+            } else {
+                (
+                    format!("Apagar \"{}\"?", it.name),
+                    "Este item será apagado imediatamente. Esta ação não pode ser desfeita.".to_string(),
+                )
+            }
+        } else {
+            let folders = items.iter().any(|e| e.is_dir);
+            (
+                format!("Apagar {} itens?", items.len()),
+                if folders {
+                    "Os itens selecionados e todo o conteúdo das pastas serão apagados imediatamente. Esta ação não pode ser desfeita."
+                } else {
+                    "Os itens selecionados serão apagados imediatamente. Esta ação não pode ser desfeita."
+                }
+                .to_string(),
+            )
+        };
+        self.confirm = Some(Confirm {
+            title,
+            text,
+            button: "Apagar".into(),
+            action: ConfirmAction::DeleteKeys {
+                bucket,
+                keys: items.into_iter().map(|e| e.key).collect(),
+            },
+        });
+    }
+
+    pub(super) fn copy_selected(&mut self, cut: bool) {
+        if self.deny_write() {
+            return;
+        }
+        let Some(bucket) = self.bucket.clone() else {
+            return;
+        };
+        let keys: Vec<String> = self.selected_entries().into_iter().map(|e| e.key).collect();
+        if keys.is_empty() {
+            return;
+        }
+        let n = keys.len();
+        self.clip = Some(Clip { bucket, keys, cut });
+        let what = if n == 1 { "1 item".to_string() } else { format!("{n} itens") };
+        self.toast_info(if cut {
+            format!("{what} pronto(s) para mover — abra o destino e cole")
+        } else {
+            format!("{what} copiado(s)")
+        });
+    }
+
+    pub(super) fn paste(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
+            return;
+        };
+        let Some(clip) = self.clip.take() else {
+            return;
+        };
+        let prefix = self.prefix.clone();
+        let cut = clip.cut;
+        if !cut {
+            self.clip = Some(Clip {
+                bucket: clip.bucket.clone(),
+                keys: clip.keys.clone(),
+                cut: false,
+            });
+        }
+        let pairs: Vec<(String, String)> = clip
+            .keys
+            .iter()
+            .map(|key| {
+                let name = key.trim_end_matches('/').rsplit('/').next().unwrap_or(key);
+                let mut dst = if key.ends_with('/') {
+                    format!("{prefix}{name}/")
+                } else {
+                    format!("{prefix}{name}")
+                };
+                // Pasting next to the original makes "name copy", like Finder.
+                if !cut && clip.bucket == bucket && &dst == key {
+                    dst = copy_name(&dst);
+                }
+                (key.clone(), dst)
+            })
+            .filter(|(from, to)| !(clip.bucket == bucket && from == to))
+            .collect();
+        if pairs.is_empty() {
+            return;
+        }
+        let undo = if cut {
+            UndoOp::Move { src_bucket: clip.bucket.clone(), dst_bucket: bucket.clone(), items: pairs.clone() }
+        } else {
+            UndoOp::Copy { bucket: bucket.clone(), keys: pairs.iter().map(|p| p.1.clone()).collect() }
+        };
+        self.job_undo(true, undo, async move {
+            let mut n = 0;
+            for (from, to) in &pairs {
+                n += session.copy_tree(&clip.bucket, from, &bucket, to, cut).await?;
+            }
+            Ok(match (n, cut) {
+                (1, true) => "1 item movido".into(),
+                (1, false) => "1 item copiado".into(),
+                (n, true) => format!("{n} itens movidos"),
+                (n, false) => format!("{n} itens copiados"),
+            })
+        });
+    }
+
+    pub(super) fn start_rename(&mut self) {
+        let items = self.selected_entries();
+        if items.len() != 1 || self.read_only() {
+            return;
+        }
+        let it = &items[0];
+        self.rename = Some(Rename {
+            key: it.key.clone(),
+            is_dir: it.is_dir,
+            text: it.name.clone(),
+            focus: true,
+        });
+    }
+
+    pub(super) fn commit_rename(&mut self) {
+        let Some(r) = self.rename.take() else { return };
+        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
+            return;
+        };
+        let name = r.text.trim().trim_matches('/').to_string();
+        if name.is_empty() || name.contains('/') {
+            if name.contains('/') {
+                self.toast_error("O nome não pode conter \"/\".");
+            }
+            return;
+        }
+        // The item's own folder (search results can come from anywhere).
+        let parent = parent_of(&r.key);
+        let dst = if r.is_dir {
+            format!("{parent}{name}/")
+        } else {
+            format!("{parent}{name}")
+        };
+        if dst == r.key {
+            return;
+        }
+        if self.entries.iter().any(|e| e.key == dst) {
+            self.toast_error(format!("Já existe um item chamado \"{name}\"."));
+            return;
+        }
+        // Show the new name right away; the listing refresh confirms it.
+        if let Some(e) = self.entries.iter_mut().find(|e| e.key == r.key) {
+            e.name = name.clone();
+            e.key = dst.clone();
+            self.view_dirty = true;
+        }
+        self.selected.clear();
+        self.selected.insert(dst.clone());
+        let key = r.key;
+        let partial = self.next_page.is_some() || !self.searched.is_empty();
+        let undo = UndoOp::Move { src_bucket: bucket.clone(), dst_bucket: bucket.clone(), items: vec![(key.clone(), dst.clone())] };
+        self.job_undo(true, undo, async move {
+            // The name may be taken by an item that is not in the list.
+            if partial && session.exists(&bucket, &dst).await? {
+                anyhow::bail!("Já existe um item chamado \"{name}\".");
+            }
+            session.copy_tree(&bucket, &key, &bucket, &dst, true).await?;
+            Ok(String::new())
+        });
+    }
+
+    pub(super) fn new_folder(&mut self) {
+        if self.deny_write() {
+            return;
+        }
+        if self.bucket.is_none() || self.in_trash() {
+            return;
+        }
+        let mut name = "Nova pasta".to_string();
+        let mut i = 2;
+        while self.entries.iter().any(|e| e.is_dir && e.name == name) {
+            name = format!("Nova pasta {i}");
+            i += 1;
+        }
+        self.input = Some(Input {
+            title: "Nova pasta".into(),
+            message: format!("Criar uma pasta em {}.", self.location_label()),
+            value: name,
+            button: "Criar".into(),
+            action: InputAction::NewFolder,
+            focus: true,
+        });
+    }
+}
+
+/// "foto.jpg" -> "foto cópia.jpg", folders "x/" -> "x cópia/".
+fn copy_name(key: &str) -> String {
+    if let Some(stripped) = key.strip_suffix('/') {
+        return format!("{stripped} cópia/");
+    }
+    let (dir, name) = match key.rfind('/') {
+        Some(i) => (&key[..=i], &key[i + 1..]),
+        None => ("", key),
+    };
+    match name.rfind('.').filter(|&i| i > 0) {
+        Some(i) => format!("{dir}{} cópia{}", &name[..i], &name[i..]),
+        None => format!("{dir}{name} cópia"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_names() {
+        assert_eq!(copy_name("a/foto.jpg"), "a/foto cópia.jpg");
+        assert_eq!(copy_name("a/pasta/"), "a/pasta cópia/");
+        assert_eq!(copy_name(".env"), ".env cópia");
+    }
+}

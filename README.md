@@ -247,7 +247,6 @@ acima de 5 GB não podem ser movidos assim (use "Apagar para sempre").
 ```
 src/
 ├── main.rs            janela e runtime assíncrono
-├── app.rs             telas: barra de ferramentas, lista, ícones, galeria, abas, folhas
 ├── core/              tudo que não é interface
 │   ├── accounts.rs    contas e cofre de senhas
 │   ├── s3/            operações no S3 (buckets, listagem e busca, objetos, versões, ACL)
@@ -260,6 +259,20 @@ src/
 │   ├── widgets/       botões, campos, folhas, menus…
 │   ├── format.rs      tamanhos, datas e durações em texto
 │   └── file_kind.rs   ícone e tipo de um arquivo pelo nome
+├── app/               as telas, que juntam core e ui
+│   ├── mod.rs         App, mensagens das tarefas em segundo plano, montagem da janela
+│   ├── state.rs       tipos de estado
+│   ├── session.rs     conectar, contas, somente leitura
+│   ├── browse.rs      navegação, listagem, busca, seleção
+│   ├── file_ops.rs    enviar, baixar, copiar, renomear, Lixeira, desfazer
+│   ├── tabs.rs        abas
+│   ├── input.rs       teclado, arrastar e soltar
+│   ├── preview.rs     Visualização Rápida e miniaturas
+│   ├── inspector.rs   painel de informações
+│   ├── demo.rs        modo de demonstração
+│   ├── views/         lista, ícones, galeria
+│   ├── chrome/        barra de ferramentas, lateral, caminho, transferências, avisos
+│   └── sheets/        diálogos: contas, confirmação, nome, link, sincronização
 └── tests.rs           testes de ponta a ponta
 ```
 
