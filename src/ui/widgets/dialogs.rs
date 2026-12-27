@@ -3,7 +3,7 @@
 use super::fields::focus_and_select;
 use super::{destructive_button, primary_button, secondary_button, sheet, sheet_footer, text_field};
 use crate::ui::theme::{bold, icon_fill, palette};
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{self, Key, Modifiers, RichText};
 
 /// Asks before something that cannot be undone. Returns `Some(true)` to go
 /// ahead, `Some(false)` to give up and `None` while there is no answer.
@@ -27,9 +27,10 @@ pub fn confirm(ctx: &egui::Context, title: &str, text: &str, button: &str) -> Op
             no = secondary_button(ui, "Cancelar").clicked();
         });
     });
-    if yes || ctx.input(|i| i.key_pressed(Key::Enter)) {
+    // The keys are consumed so they do not also act on the list behind.
+    if yes || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
         Some(true)
-    } else if no || ctx.input(|i| i.key_pressed(Key::Escape)) {
+    } else if no || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         Some(false)
     } else {
         None
@@ -59,7 +60,7 @@ pub fn prompt(
         if std::mem::take(focus) {
             focus_and_select(ui, &r, value.chars().count());
         }
-        done = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        done = r.lost_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         ui.add_space(14.0);
         sheet_footer(ui, |ui| {
             done |= primary_button(ui, button, !value.trim().is_empty()).clicked();
@@ -68,7 +69,7 @@ pub fn prompt(
     });
     if done && !value.trim().is_empty() {
         Some(true)
-    } else if cancel || ctx.input(|i| i.key_pressed(Key::Escape)) {
+    } else if cancel || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         Some(false)
     } else {
         None
@@ -111,5 +112,28 @@ mod tests {
         ask(vec![]);
         ask(vec![Event::Text("fotos".into())]);
         assert_eq!(ask(vec![press(Key::Enter)]), (Some(true), "fotos".into()));
+    }
+
+    /// The key that closes a dialog must not reach the shortcuts behind it.
+    #[test]
+    fn dialogs_keep_their_keys() {
+        for key in [Key::Enter, Key::Escape] {
+            let ctx = context();
+            let (mut value, mut focus) = ("fotos".to_string(), true);
+            let mut run = |events| {
+                frame(&ctx, events, |ui| {
+                    let answer = prompt(ui.ctx(), "Nova pasta", "Nome:", &mut value, "Criar", &mut focus);
+                    (answer, ui.input(|i| i.key_pressed(key)))
+                })
+            };
+            run(vec![]);
+            assert_eq!(run(vec![press(key)]), (Some(key == Key::Enter), false));
+
+            let left = frame(&context(), vec![press(key)], |ui| {
+                confirm(ui.ctx(), "Apagar?", "", "Apagar");
+                ui.input(|i| i.key_pressed(key))
+            });
+            assert!(!left);
+        }
     }
 }

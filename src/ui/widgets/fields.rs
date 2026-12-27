@@ -1,7 +1,7 @@
 //! Text fields, switches and segmented controls.
 
 use crate::ui::theme::{ic, icon, icon_fill, lerp_color, palette, semibold};
-use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Margin, Modifiers, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 /// Rounded search field with a magnifier and a clear button.
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
@@ -197,9 +197,12 @@ pub fn name_field(ui: &mut Ui, text: &mut String, is_dir: bool, focus: &mut bool
         let stem = text.rfind('.').filter(|&i| i > 0 && !is_dir).unwrap_or(text.len());
         focus_and_select(ui, &resp, text[..stem].chars().count());
     }
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
+    // The keys are consumed so they do not also act on the list: Enter would
+    // open the editor again and Escape would clear the selection.
+    if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         Some(false)
     } else if resp.lost_focus() {
+        ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         Some(true)
     } else {
         None
@@ -224,13 +227,19 @@ mod tests {
     use crate::ui::widgets::test_ui::{context, frame, press};
     use eframe::egui::Event;
 
-    /// Opens a name for editing, types over the selection and presses a key.
+    /// Opens a name for editing, types over the selection and presses a key,
+    /// which must not reach the shortcuts of the list.
     fn rename(name: &str, is_dir: bool, key: Key) -> (Option<bool>, String) {
         let ctx = context();
         let (mut text, mut focus) = (name.to_string(), true);
         let mut answer = None;
         for events in [vec![], vec![Event::Text("ação".into())], vec![press(key)]] {
-            answer = frame(&ctx, events, |ui| name_field(ui, &mut text, is_dir, &mut focus, 200.0));
+            let left;
+            (answer, left) = frame(&ctx, events, |ui| {
+                let answer = name_field(ui, &mut text, is_dir, &mut focus, 200.0);
+                (answer, ui.input(|i| i.key_pressed(key)))
+            });
+            assert!(!left);
         }
         (answer, text)
     }
