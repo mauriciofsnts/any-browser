@@ -1,8 +1,8 @@
 //! One-way folder sync between a local folder and a bucket prefix. A plan is
 //! computed first (and shown to the user), then run through the transfer queue.
 
-use crate::s3::Session;
-use crate::transfer::{safe_local_path, walk_local};
+use crate::core::s3::Session;
+use crate::core::local_files::{safe_local_path, walk_local};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,7 +47,7 @@ pub async fn plan(
         .list_all(bucket, prefix)
         .await?
         .into_iter()
-        .filter(|o| !o.key.ends_with('/') && !crate::trash::is_trash_key(&o.key))
+        .filter(|o| !o.key.ends_with('/') && !crate::core::trash::is_trash_key(&o.key))
         .map(|o| {
             let rel = o.key[prefix.len()..].to_string();
             let mtime = o.modified.map(SystemTime::from);

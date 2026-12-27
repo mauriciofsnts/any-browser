@@ -2,12 +2,16 @@
 //! sidebar with accounts and buckets, the list view, an inspector on the right,
 //! a path bar at the bottom, sheets for dialogs and HUD-style notifications.
 
-use crate::accounts::{self, Account, AccountKind};
-use crate::s3::{BucketInfo, Entry, GrantInfo, ObjectProps, Pages, Session, VersionInfo};
-use crate::sync::{self, Action, ActionKind, SyncDirection};
-use crate::theme::{self, Palette, icon};
-use crate::transfer::{self, Direction, Manager, Status};
-use crate::trash;
+use crate::core::accounts::{self, Account, AccountKind};
+use crate::core::local_files;
+use crate::core::s3::{self, BucketInfo, Entry, GrantInfo, ObjectProps, Pages, Session, VersionInfo};
+use crate::core::sync::{self, Action, ActionKind, SyncDirection};
+use crate::core::transfer::{self, Direction, Manager, Status};
+use crate::core::trash;
+use crate::ui::file_kind;
+use crate::ui::format::{fmt_date, fmt_eta, fmt_size, group_digits};
+use crate::ui::theme::{self, Palette, icon};
+use crate::ui::widgets::{self, delete_label, enter_label, info_grid, menu_item, sc};
 use anyhow::Result;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Event, FontId, Key, Layout, Margin, Rect, RichText,
@@ -1451,8 +1455,8 @@ impl App {
                 SortColumn::Name => b.is_dir.cmp(&a.is_dir).then_with(|| natord(&a.name, &b.name)),
                 SortColumn::Size => a.size.cmp(&b.size).then_with(|| natord(&a.name, &b.name)),
                 SortColumn::Modified => a.modified.cmp(&b.modified).then_with(|| natord(&a.name, &b.name)),
-                SortColumn::Kind => theme::kind_label(&a.name, a.is_dir)
-                    .cmp(&theme::kind_label(&b.name, b.is_dir))
+                SortColumn::Kind => file_kind::kind_label(&a.name, a.is_dir)
+                    .cmp(&file_kind::kind_label(&b.name, b.is_dir))
                     .then_with(|| natord(&a.name, &b.name)),
             };
             if asc { ord } else { ord.reverse() }
@@ -1526,7 +1530,7 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 if path.is_dir() {
-                    for (file, rel, size, _) in transfer::walk_local(&path) {
+                    for (file, rel, size, _) in local_files::walk_local(&path) {
                         manager.enqueue(
                             session.clone(),
                             Direction::Upload,
@@ -1595,7 +1599,7 @@ impl App {
         let dir = std::env::temp_dir()
             .join("any-browser")
             .join(format!("{:x}", chrono::Utc::now().timestamp_millis()));
-        let Some(path) = transfer::safe_local_path(&dir, &entry.name) else {
+        let Some(path) = local_files::safe_local_path(&dir, &entry.name) else {
             return;
         };
         self.transfers.enqueue(
@@ -1666,7 +1670,7 @@ impl App {
                             continue;
                         }
                         let rel = &o.key[item.key.len()..];
-                        if let Some(local) = transfer::safe_local_path(&root, rel) {
+                        if let Some(local) = local_files::safe_local_path(&root, rel) {
                             manager.enqueue(
                                 session.clone(),
                                 Direction::Download,
@@ -1680,7 +1684,7 @@ impl App {
                             n += 1;
                         }
                     }
-                } else if let Some(local) = transfer::safe_local_path(&dir, &item.name) {
+                } else if let Some(local) = local_files::safe_local_path(&dir, &item.name) {
                     manager.enqueue(
                         session.clone(),
                         Direction::Download,
@@ -2941,15 +2945,15 @@ impl App {
 
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if theme::tool_button_sized(ui, icon::SIDEBAR_SIMPLE, "Mostrar/ocultar barra lateral", true, false).clicked() {
+            if widgets::tool_button_sized(ui, icon::SIDEBAR_SIMPLE, "Mostrar/ocultar barra lateral", true, false).clicked() {
                 self.show_sidebar = !self.show_sidebar;
                 self.save_ui_state();
             }
             ui.add_space(10.0);
-            if theme::tool_button(ui, icon::CARET_LEFT, &format!("Voltar  {}", sc(true, false, "[")), !self.back.is_empty()).clicked() {
+            if widgets::tool_button(ui, icon::CARET_LEFT, &format!("Voltar  {}", sc(true, false, "[")), !self.back.is_empty()).clicked() {
                 self.go_back();
             }
-            if theme::tool_button(ui, icon::CARET_RIGHT, &format!("Avançar  {}", sc(true, false, "]")), !self.forward.is_empty()).clicked() {
+            if widgets::tool_button(ui, icon::CARET_RIGHT, &format!("Avançar  {}", sc(true, false, "]")), !self.forward.is_empty()).clicked() {
                 self.go_forward();
             }
             ui.add_space(10.0);
@@ -2986,7 +2990,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let mut q = self.filter.clone();
-                let r = theme::search_field(ui, &mut q, if in_trash { "Buscar na Lixeira" } else { "Buscar" }, 200.0);
+                let r = widgets::search_field(ui, &mut q, if in_trash { "Buscar na Lixeira" } else { "Buscar" }, 200.0);
                 if self.focus_search {
                     r.request_focus();
                     self.focus_search = false;
@@ -3003,11 +3007,11 @@ impl App {
                 ui.add_space(12.0);
 
                 self.transfers_button(ui);
-                if theme::tool_button_sized(ui, icon::INFO, &format!("Informações  {}", sc(true, false, "I")), true, self.show_inspector).clicked() {
+                if widgets::tool_button_sized(ui, icon::INFO, &format!("Informações  {}", sc(true, false, "I")), true, self.show_inspector).clicked() {
                     self.show_inspector = !self.show_inspector;
                     self.save_ui_state();
                 }
-                let more = theme::tool_button(ui, icon::DOTS_THREE_CIRCLE, "Mais ações", has_bucket);
+                let more = widgets::tool_button(ui, icon::DOTS_THREE_CIRCLE, "Mais ações", has_bucket);
                 egui::Popup::menu(&more).show(|ui| {
                     ui.set_min_width(220.0);
                     self.actions_menu(ui, &sel);
@@ -3023,19 +3027,19 @@ impl App {
                 } else {
                     format!("Mover para a Lixeira  {}", sc(true, false, "⌫"))
                 };
-                if theme::tool_button(ui, icon::TRASH, &trash_tip, n_sel > 0 && !ro).clicked() {
+                if widgets::tool_button(ui, icon::TRASH, &trash_tip, n_sel > 0 && !ro).clicked() {
                     self.trash_selected();
                 }
-                if theme::tool_button(ui, icon::LINK, "Copiar link de compartilhamento…", single_file).clicked() {
+                if widgets::tool_button(ui, icon::LINK, "Copiar link de compartilhamento…", single_file).clicked() {
                     if let Some(e) = sel.first() {
                         self.open_share(e);
                     }
                 }
                 ui.add_space(6.0);
-                if theme::tool_button(ui, icon::TRAY_ARROW_DOWN, "Baixar", n_sel > 0).clicked() {
+                if widgets::tool_button(ui, icon::TRAY_ARROW_DOWN, "Baixar", n_sel > 0).clicked() {
                     self.download_selected();
                 }
-                let up = theme::tool_button(ui, icon::TRAY_ARROW_UP, "Enviar", can_add);
+                let up = widgets::tool_button(ui, icon::TRAY_ARROW_UP, "Enviar", can_add);
                 egui::Popup::menu(&up).show(|ui| {
                     ui.set_min_width(180.0);
                     if menu_item(ui, "Enviar arquivos…", Some(sc(true, true, "U"))) {
@@ -3045,7 +3049,7 @@ impl App {
                         self.pick_and_upload_folder();
                     }
                 });
-                if theme::tool_button(ui, icon::FOLDER_PLUS, &format!("Nova pasta  {}", sc(true, true, "N")), can_add).clicked() {
+                if widgets::tool_button(ui, icon::FOLDER_PLUS, &format!("Nova pasta  {}", sc(true, true, "N")), can_add).clicked() {
                     self.new_folder();
                 }
                 ui.add_space(10.0);
@@ -3055,7 +3059,7 @@ impl App {
                     format!("Ícones  {}", sc(true, false, "2")),
                     format!("Galeria  {}", sc(true, false, "3")),
                 ];
-                if theme::icon_segmented(
+                if widgets::icon_segmented(
                     ui,
                     &mut mode,
                     &[
@@ -3169,11 +3173,11 @@ impl App {
             )
         });
         let failed = list.iter().any(|t| matches!(t.status(), Status::Failed(_)));
-        let resp = theme::tool_button(ui, if active.is_empty() { icon::ARROW_CIRCLE_DOWN } else { "" }, "Transferências", true);
+        let resp = widgets::tool_button(ui, if active.is_empty() { icon::ARROW_CIRCLE_DOWN } else { "" }, "Transferências", true);
         if !active.is_empty() {
             let frac = if total > 0 { done as f32 / total as f32 } else { 0.0 };
             let color = if all_paused { p.tertiary } else { p.accent };
-            theme::ring(ui.painter(), resp.rect.center(), 8.0, frac, color, p.separator);
+            widgets::ring(ui.painter(), resp.rect.center(), 8.0, frac, color, p.separator);
             if !all_paused {
                 ui.ctx().request_repaint_after(Duration::from_millis(120));
             }
@@ -3211,11 +3215,11 @@ impl App {
                 }
             });
         });
-        theme::separator(ui);
+        widgets::separator(ui);
         if list.is_empty() {
             ui.add_space(18.0);
             ui.vertical_centered(|ui| {
-                theme::big_icon(ui, icon::ARROW_CIRCLE_DOWN, 28.0, p.tertiary);
+                widgets::big_icon(ui, icon::ARROW_CIRCLE_DOWN, 28.0, p.tertiary);
                 ui.label(RichText::new("Nenhuma transferência").color(p.secondary));
             });
             ui.add_space(18.0);
@@ -3229,7 +3233,7 @@ impl App {
                 let total = t.total.load(std::sync::atomic::Ordering::Relaxed);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let (g, c) = theme::file_glyph(name);
+                    let (g, c) = file_kind::file_glyph(name);
                     ui.label(RichText::new(g).font(theme::ic(24.0)).color(c.unwrap_or(p.secondary)));
                     ui.vertical(|ui| {
                         ui.set_width(270.0);
@@ -3238,7 +3242,7 @@ impl App {
                         match &status {
                             Status::Running | Status::Queued | Status::Paused | Status::Retrying(_) => {
                                 let paused = status == Status::Paused;
-                                theme::progress(ui, t.fraction(), 270.0, if paused { p.tertiary } else { p.accent });
+                                widgets::progress(ui, t.fraction(), 270.0, if paused { p.tertiary } else { p.accent });
                                 let detail = if status == Status::Queued {
                                     "Aguardando…".to_string()
                                 } else if paused && t.blocked() {
@@ -3274,26 +3278,26 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         if !status.finished() {
-                            if theme::tool_button(ui, icon::X_CIRCLE, "Cancelar", true).clicked() {
+                            if widgets::tool_button(ui, icon::X_CIRCLE, "Cancelar", true).clicked() {
                                 self.transfers.cancel(t);
                             }
                             if status == Status::Paused {
-                                if theme::tool_button(ui, icon::PLAY_CIRCLE, "Retomar", !t.blocked()).clicked() {
+                                if widgets::tool_button(ui, icon::PLAY_CIRCLE, "Retomar", !t.blocked()).clicked() {
                                     self.transfers.resume(t);
                                 }
-                            } else if theme::tool_button(ui, icon::PAUSE_CIRCLE, "Pausar", true).clicked() {
+                            } else if widgets::tool_button(ui, icon::PAUSE_CIRCLE, "Pausar", true).clicked() {
                                 self.transfers.pause(t);
                             }
                         } else if matches!(status, Status::Failed(_) | Status::Cancelled) {
-                            if theme::tool_button(ui, icon::X, "Remover da lista", true).clicked() {
+                            if widgets::tool_button(ui, icon::X, "Remover da lista", true).clicked() {
                                 self.transfers.remove(t);
                             }
-                            if theme::tool_button(ui, icon::ARROW_CLOCKWISE, "Tentar de novo", true).clicked() {
+                            if widgets::tool_button(ui, icon::ARROW_CLOCKWISE, "Tentar de novo", true).clicked() {
                                 self.transfers.retry(t);
                             }
                         } else if t.direction == Direction::Download
                             && status == Status::Done
-                            && theme::tool_button(ui, icon::MAGNIFYING_GLASS, "Mostrar no gerenciador de arquivos", true).clicked()
+                            && widgets::tool_button(ui, icon::MAGNIFYING_GLASS, "Mostrar no gerenciador de arquivos", true).clicked()
                         {
                             if let Some(dir) = t.local.parent() {
                                 let _ = open::that_detached(dir);
@@ -3443,7 +3447,7 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui.ctx());
         ui.add_space(8.0);
-        theme::section_header(ui, "Conta");
+        widgets::section_header(ui, "Conta");
         let current = self.account.and_then(|i| self.accounts.get(i)).cloned();
         let label = match &current {
             Some(a) => a.name.clone(),
@@ -3455,7 +3459,7 @@ impl App {
             Some(_) => icon::CLOUD,
             None => icon::CLOUD_SLASH,
         };
-        let resp = theme::sidebar_item(ui, glyph, None, &label, false);
+        let resp = widgets::sidebar_item(ui, glyph, None, &label, false);
         {
             // Chevron to show this opens a menu.
             ui.painter().text(
@@ -3524,7 +3528,7 @@ impl App {
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            theme::section_header(ui, "Buckets");
+            widgets::section_header(ui, "Buckets");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.session.is_some() {
                     if !self.read_only() && ui
@@ -3553,7 +3557,7 @@ impl App {
         }
         if self.buckets.len() > 8 {
             ui.add_space(2.0);
-            theme::search_field(ui, &mut self.bucket_filter, "Filtrar", ui.available_width());
+            widgets::search_field(ui, &mut self.bucket_filter, "Filtrar", ui.available_width());
             ui.add_space(4.0);
         }
         if let Some(e) = &self.connection_error {
@@ -3578,7 +3582,7 @@ impl App {
                     continue;
                 }
                 let selected = self.bucket.as_deref() == Some(b.name.as_str());
-                let resp = theme::sidebar_item(ui, icon::HARD_DRIVES, None, &b.name, selected);
+                let resp = widgets::sidebar_item(ui, icon::HARD_DRIVES, None, &b.name, selected);
                 if resp.clicked() {
                     open = Some(b.name.clone());
                 }
@@ -3616,9 +3620,9 @@ impl App {
             }
             if let Some(b) = self.bucket.clone() {
                 ui.add_space(12.0);
-                theme::section_header(ui, "Locais");
+                widgets::section_header(ui, "Locais");
                 let in_trash = self.in_trash();
-                let resp = theme::sidebar_item(ui, icon::TRASH, Some(p.secondary), "Lixeira", in_trash)
+                let resp = widgets::sidebar_item(ui, icon::TRASH, Some(p.secondary), "Lixeira", in_trash)
                     .on_hover_text(format!("Itens apagados de \"{b}\""));
                 if let Some(items) = self.drop_target(ui, &resp, resp.rect) {
                     dropped = Some((items, b.clone(), trash::PREFIX.to_string()));
@@ -3664,19 +3668,6 @@ impl App {
 
     // -- list view ----------------------------------------------------------
 
-    fn empty_state(ui: &mut Ui, glyph: &str, title: &str, text: &str) {
-        let p = theme::palette(ui.ctx());
-        ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
-            ui.add_space((ui.available_height() * 0.32).max(20.0));
-            theme::big_icon(ui, glyph, 46.0, p.tertiary);
-            ui.add_space(6.0);
-            ui.label(RichText::new(title).font(theme::semibold(15.0)).color(p.secondary));
-            if !text.is_empty() {
-                ui.label(RichText::new(text).color(p.tertiary));
-            }
-        });
-    }
-
     /// Shown while no account is connected but some are saved.
     fn disconnected_state(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui.ctx());
@@ -3684,16 +3675,16 @@ impl App {
         let (mut reconnect, mut manage) = (false, false);
         ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
             ui.add_space((ui.available_height() * 0.30).max(20.0));
-            theme::big_icon(ui, icon::CLOUD_SLASH, 52.0, p.tertiary);
+            widgets::big_icon(ui, icon::CLOUD_SLASH, 52.0, p.tertiary);
             ui.add_space(6.0);
             ui.label(RichText::new("Nenhuma conta conectada").font(theme::semibold(17.0)).color(p.text));
             ui.label(RichText::new("Escolha uma conta na barra lateral para ver os buckets.").color(p.secondary));
             ui.add_space(12.0);
             if let Some(i) = last {
-                reconnect = theme::primary_button(ui, &format!("Reconectar a \"{}\"", self.accounts[i].name), true).clicked();
+                reconnect = widgets::primary_button(ui, &format!("Reconectar a \"{}\"", self.accounts[i].name), true).clicked();
                 ui.add_space(4.0);
             }
-            manage = theme::secondary_button(ui, "Gerenciar contas…").clicked();
+            manage = widgets::secondary_button(ui, "Gerenciar contas…").clicked();
         });
         if reconnect {
             self.reconnect();
@@ -3713,12 +3704,12 @@ impl App {
             let mut add = false;
             ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
                 ui.add_space((ui.available_height() * 0.30).max(20.0));
-                theme::big_icon(ui, icon::CLOUD, 52.0, p.tertiary);
+                widgets::big_icon(ui, icon::CLOUD, 52.0, p.tertiary);
                 ui.add_space(6.0);
                 ui.label(RichText::new("Bem-vindo ao Any Browser").font(theme::semibold(17.0)).color(p.text));
                 ui.label(RichText::new("Conecte uma conta do Amazon S3 ou de um serviço compatível.").color(p.secondary));
                 ui.add_space(12.0);
-                add = theme::primary_button(ui, "Adicionar conta…", true).clicked();
+                add = widgets::primary_button(ui, "Adicionar conta…", true).clicked();
             });
             if add {
                 self.open_accounts_sheet();
@@ -3726,7 +3717,7 @@ impl App {
             return;
         }
         if self.bucket.is_none() {
-            Self::empty_state(ui, icon::HARD_DRIVES, "Nenhum bucket selecionado", "Escolha um bucket na barra lateral.");
+            widgets::empty_state(ui, icon::HARD_DRIVES, "Nenhum bucket selecionado", "Escolha um bucket na barra lateral.");
             return;
         }
         self.rebuild_view();
@@ -3743,11 +3734,11 @@ impl App {
         }
         if self.view.is_empty() && !self.listing {
             if !self.filter.is_empty() {
-                Self::empty_state(ui, icon::MAGNIFYING_GLASS, &format!("Nenhum resultado para \"{}\"", self.filter), "");
+                widgets::empty_state(ui, icon::MAGNIFYING_GLASS, &format!("Nenhum resultado para \"{}\"", self.filter), "");
             } else if self.in_trash() {
-                Self::empty_state(ui, icon::TRASH, "A Lixeira está vazia", "Itens apagados ficam aqui até você esvaziar a Lixeira.");
+                widgets::empty_state(ui, icon::TRASH, "A Lixeira está vazia", "Itens apagados ficam aqui até você esvaziar a Lixeira.");
             } else {
-                Self::empty_state(ui, icon::FOLDER_OPEN, "Pasta vazia", if self.read_only() { "" } else { "Arraste arquivos para cá ou clique em Enviar." });
+                widgets::empty_state(ui, icon::FOLDER_OPEN, "Pasta vazia", if self.read_only() { "" } else { "Arraste arquivos para cá ou clique em Enviar." });
             }
             // Right-click on empty space still offers the folder actions.
             let resp = ui.interact(ui.max_rect(), ui.scope_id().with("empty_bg"), Sense::click());
@@ -3891,7 +3882,7 @@ impl App {
                         let (glyph, color, font) = if e.is_dir {
                             (egui_phosphor::fill::FOLDER, if selected { Color32::WHITE } else { p.folder }, theme::icon_fill(16.0))
                         } else {
-                            let (g, c) = theme::file_glyph(&e.name);
+                            let (g, c) = file_kind::file_glyph(&e.name);
                             (g, if selected { Color32::WHITE } else { c.unwrap_or(p.secondary) }, theme::ic(16.0))
                         };
                         let mut icon_text = RichText::new(glyph).font(font).color(color);
@@ -3934,7 +3925,7 @@ impl App {
                             let place = if parent.is_empty() { bucket_name.clone() } else { parent.trim_end_matches('/').to_string() };
                             ui.add(egui::Label::new(RichText::new(place).color(secondary)).truncate());
                         } else {
-                            ui.label(RichText::new(theme::kind_label(&e.name, e.is_dir)).color(secondary));
+                            ui.label(RichText::new(file_kind::kind_label(&e.name, e.is_dir)).color(secondary));
                         }
                     });
                     let resp = row.response();
@@ -4152,7 +4143,7 @@ impl App {
             ui.add_space(12.0);
             ui.label(RichText::new("Buscar em:").color(p.secondary));
             ui.add_space(4.0);
-            if theme::segmented(ui, &mut scope, &options) {
+            if widgets::segmented(ui, &mut scope, &options) {
                 self.set_search_scope(scope);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4283,7 +4274,7 @@ impl App {
             painter.rect_filled(r.expand(1.0), CornerRadius::same(2), p.separator);
             painter.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), dim(Color32::WHITE));
         } else {
-            let (g, c) = theme::file_glyph(&e.name);
+            let (g, c) = file_kind::file_glyph(&e.name);
             painter.text(icon_rect.center(), Align2::CENTER_CENTER, g, theme::ic(54.0), dim(c.unwrap_or(p.secondary)));
         }
 
@@ -4360,7 +4351,7 @@ impl App {
             let (g, c, f) = if e.is_dir {
                 (egui_phosphor::fill::FOLDER, p.folder, theme::icon_fill(150.0))
             } else {
-                let (g, c) = theme::file_glyph(&e.name);
+                let (g, c) = file_kind::file_glyph(&e.name);
                 (g, c.unwrap_or(p.secondary), theme::ic(140.0))
             };
             ui.painter().text(preview_rect.center(), Align2::CENTER_CENTER, g, f, c);
@@ -4414,7 +4405,7 @@ impl App {
         let detail = if e.is_dir {
             "Pasta".to_string()
         } else {
-            format!("{} — {}", theme::kind_label(&e.name, false), fmt_size(e.size))
+            format!("{} — {}", file_kind::kind_label(&e.name, false), fmt_size(e.size))
         };
         painter.text(pos2(caption_rect.center().x, caption_rect.top() + 30.0), Align2::CENTER_CENTER, detail, FontId::proportional(12.0), p.secondary);
 
@@ -4443,7 +4434,7 @@ impl App {
                                 let r = Rect::from_center_size(inner.center(), size * scale);
                                 ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                             } else {
-                                let (g, c) = theme::file_glyph(&it.name);
+                                let (g, c) = file_kind::file_glyph(&it.name);
                                 ui.painter().text(inner.center(), Align2::CENTER_CENTER, g, theme::ic(40.0), c.unwrap_or(p.secondary));
                             }
                             if selected {
@@ -4591,10 +4582,10 @@ impl App {
                     inspector_header(ui, &p, egui_phosphor::fill::FOLDER, Some(p.folder), true, &e.name, "Pasta");
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if theme::secondary_button(ui, "Abrir").clicked() {
+                        if widgets::secondary_button(ui, "Abrir").clicked() {
                             self.navigate(e.key.clone());
                         }
-                        if theme::secondary_button(ui, "Baixar…").clicked() {
+                        if widgets::secondary_button(ui, "Baixar…").clicked() {
                             self.download_selected();
                         }
                     });
@@ -4611,7 +4602,7 @@ impl App {
                     inspector_header(ui, &p, icon::FILES, None, false, &format!("{n} itens"), &sub);
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if theme::secondary_button(ui, "Baixar…").clicked() {
+                        if widgets::secondary_button(ui, "Baixar…").clicked() {
                             self.download_selected();
                         }
                     });
@@ -4644,7 +4635,7 @@ impl App {
             }
         });
         ui.add_space(14.0);
-        theme::separator(ui);
+        widgets::separator(ui);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -4660,27 +4651,27 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let mut on = self.versioning.as_deref() == Some("Enabled");
                 let ro = self.read_only();
-                if self.versioning.is_some() && ui.add_enabled_ui(!ro, |ui| theme::switch(ui, &mut on)).inner.changed() {
+                if self.versioning.is_some() && ui.add_enabled_ui(!ro, |ui| widgets::switch(ui, &mut on)).inner.changed() {
                     self.set_versioning(on);
                 }
             });
         });
         ui.add_space(14.0);
-        if theme::secondary_button(ui, "Sincronizar pasta…").clicked() {
+        if widgets::secondary_button(ui, "Sincronizar pasta…").clicked() {
             self.open_sync_sheet();
         }
     }
 
     fn inspector_file(&mut self, ui: &mut Ui, p: &Palette, e: &Entry) {
         let ro = self.read_only();
-        let (g, c) = theme::file_glyph(&e.name);
-        inspector_header(ui, p, g, c, false, &e.name, &format!("{} — {}", theme::kind_label(&e.name, false), fmt_size(e.size)));
+        let (g, c) = file_kind::file_glyph(&e.name);
+        inspector_header(ui, p, g, c, false, &e.name, &format!("{} — {}", file_kind::kind_label(&e.name, false), fmt_size(e.size)));
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            if theme::secondary_button(ui, "Abrir").clicked() {
+            if widgets::secondary_button(ui, "Abrir").clicked() {
                 self.open_file(e);
             }
-            if theme::secondary_button(ui, "Baixar…").clicked() {
+            if widgets::secondary_button(ui, "Baixar…").clicked() {
                 self.download_selected();
             }
             if ui.add(egui::Button::new(RichText::new(icon::LINK).font(theme::ic(15.0))).min_size(vec2(30.0, 26.0))).on_hover_text("Copiar link…").clicked() {
@@ -4689,7 +4680,7 @@ impl App {
         });
         ui.add_space(12.0);
         let mut tab = self.inspector.tab;
-        if theme::segmented(
+        if widgets::segmented(
             ui,
             &mut tab,
             &[
@@ -4749,7 +4740,7 @@ impl App {
                     ("Content-Encoding", &mut ed.content_encoding, "gzip"),
                 ] {
                     ui.label(RichText::new(label).small().color(p.secondary));
-                    theme::text_field(ui, value, hint, w);
+                    widgets::text_field(ui, value, hint, w);
                     ui.add_space(4.0);
                 }
                 ui.add_space(6.0);
@@ -4757,9 +4748,9 @@ impl App {
                 let mut remove = None;
                 for (i, (k, v)) in ed.metadata.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        theme::text_field(ui, k, "chave", (w - 40.0) * 0.4);
-                        theme::text_field(ui, v, "valor", (w - 40.0) * 0.6);
-                        if theme::tool_button(ui, icon::MINUS_CIRCLE, "Remover", true).clicked() {
+                        widgets::text_field(ui, k, "chave", (w - 40.0) * 0.4);
+                        widgets::text_field(ui, v, "valor", (w - 40.0) * 0.6);
+                        if widgets::tool_button(ui, icon::MINUS_CIRCLE, "Remover", true).clicked() {
                             remove = Some(i);
                         }
                     });
@@ -4773,10 +4764,10 @@ impl App {
                 ui.add_space(10.0);
                 let changed = self.inspector.props.as_ref().is_some_and(|o| !same_meta(o, &self.inspector.edit));
                 ui.horizontal(|ui| {
-                    if theme::primary_button(ui, "Salvar", changed).clicked() {
+                    if widgets::primary_button(ui, "Salvar", changed).clicked() {
                         save = true;
                     }
-                    if changed && theme::secondary_button(ui, "Desfazer").clicked() {
+                    if changed && widgets::secondary_button(ui, "Desfazer").clicked() {
                         if let Some(o) = self.inspector.props.clone() {
                             self.inspector.edit = o;
                         }
@@ -4811,7 +4802,7 @@ impl App {
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let mut on = public;
-                        if ui.add_enabled_ui(!ro, |ui| theme::switch(ui, &mut on)).inner.changed() {
+                        if ui.add_enabled_ui(!ro, |ui| widgets::switch(ui, &mut on)).inner.changed() {
                             self.set_public(e.key.clone(), on);
                         }
                     });
@@ -4864,7 +4855,7 @@ impl App {
                             ui.label(RichText::new(sub).small().color(p.secondary));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let more = theme::tool_button(ui, icon::DOTS_THREE, "", !(ro && v.is_delete_marker));
+                            let more = widgets::tool_button(ui, icon::DOTS_THREE, "", !(ro && v.is_delete_marker));
                             egui::Popup::menu(&more).show(|ui| {
                                 ui.set_min_width(180.0);
                                 if !v.is_delete_marker && menu_item(ui, "Baixar esta versão…", None) {
@@ -4921,7 +4912,7 @@ impl App {
             if let Some(path) = rfd::FileDialog::new().set_title("Salvar versão como").set_file_name(&e.name).save_file() {
                 let (s, b, k) = (session.clone(), bucket.clone(), key.clone());
                 self.job(false, false, async move {
-                    download_version_to(&s, &b, &k, &vid, &path).await?;
+                    s3::download_version_to(&s, &b, &k, &vid, &path).await?;
                     Ok("Versão baixada".into())
                 });
             }
@@ -5289,18 +5280,6 @@ impl App {
 
     // -- sheets -------------------------------------------------------------
 
-    fn sheet<R>(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui) -> R) -> egui::ModalResponse<R> {
-        let area = egui::Modal::default_area(egui::Id::unique(id)).anchor(Align2::CENTER_TOP, vec2(0.0, 70.0));
-        egui::Modal::new(egui::Id::unique(id))
-            .area(area)
-            .frame(theme::sheet_frame(ctx))
-            .backdrop_color(Color32::from_black_alpha(if theme::palette(ctx).dark { 110 } else { 60 }))
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                add(ui)
-            })
-    }
-
     fn sheets(&mut self, ctx: &egui::Context) {
         self.accounts_sheet_ui(ctx);
         self.input_sheet(ctx);
@@ -5316,7 +5295,7 @@ impl App {
         let mut save = false;
         let mut cancel = false;
         let mut test = None;
-        Self::sheet(ctx, "accounts", 640.0, |ui| {
+        widgets::sheet(ctx, "accounts", 640.0, |ui| {
             ui.label(RichText::new("Contas").font(theme::bold(17.0)).color(p.text));
             ui.add_space(12.0);
             ui.horizontal_top(|ui| {
@@ -5338,7 +5317,7 @@ impl App {
                                         AccountKind::Compatible => icon::PLUGS,
                                     };
                                     let name = if a.name.trim().is_empty() { "Sem nome" } else { a.name.as_str() };
-                                    if theme::sidebar_item(ui, glyph, None, name, d.selected == i).clicked() {
+                                    if widgets::sidebar_item(ui, glyph, None, name, d.selected == i).clicked() {
                                         d.selected = i;
                                         d.test_result = None;
                                     }
@@ -5347,12 +5326,12 @@ impl App {
                         });
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if theme::tool_button(ui, icon::PLUS, "Adicionar conta", true).clicked() {
+                        if widgets::tool_button(ui, icon::PLUS, "Adicionar conta", true).clicked() {
                             d.list.push(Account::new_blank());
                             d.selected = d.list.len() - 1;
                             d.test_result = None;
                         }
-                        if theme::tool_button(ui, icon::MINUS, "Remover conta do Any Browser", !d.list.is_empty()).clicked() {
+                        if widgets::tool_button(ui, icon::MINUS, "Remover conta do Any Browser", !d.list.is_empty()).clicked() {
                             d.list.remove(d.selected);
                             d.selected = d.selected.min(d.list.len().saturating_sub(1));
                             d.test_result = None;
@@ -5368,12 +5347,12 @@ impl App {
                     };
                     let lw = 96.0;
                     let fw = 300.0;
-                    theme::form_row(ui, "Nome:", lw, |ui| {
-                        theme::text_field(ui, &mut a.name, "Minha conta", fw);
+                    widgets::form_row(ui, "Nome:", lw, |ui| {
+                        widgets::text_field(ui, &mut a.name, "Minha conta", fw);
                     });
-                    theme::form_row(ui, "Serviço:", lw, |ui| {
+                    widgets::form_row(ui, "Serviço:", lw, |ui| {
                         let mut k = a.kind;
-                        if theme::segmented(ui, &mut k, &[(AccountKind::Aws, "Amazon S3"), (AccountKind::Compatible, "Compatível com S3")]) {
+                        if widgets::segmented(ui, &mut k, &[(AccountKind::Aws, "Amazon S3"), (AccountKind::Compatible, "Compatível com S3")]) {
                             a.kind = k;
                             if k == AccountKind::Compatible && a.endpoint.is_empty() {
                                 a.path_style = true;
@@ -5381,34 +5360,34 @@ impl App {
                         }
                     });
                     if a.kind == AccountKind::Compatible {
-                        theme::form_row(ui, "Endpoint:", lw, |ui| {
-                            theme::text_field(ui, &mut a.endpoint, "https://s3.exemplo.com", fw);
+                        widgets::form_row(ui, "Endpoint:", lw, |ui| {
+                            widgets::text_field(ui, &mut a.endpoint, "https://s3.exemplo.com", fw);
                         });
                     }
-                    theme::form_row(ui, "Região:", lw, |ui| {
-                        theme::text_field(ui, &mut a.region, "us-east-1", fw);
+                    widgets::form_row(ui, "Região:", lw, |ui| {
+                        widgets::text_field(ui, &mut a.region, "us-east-1", fw);
                     });
-                    theme::form_row(ui, "Access key:", lw, |ui| {
-                        theme::text_field(ui, &mut a.access_key, "AKIA…", fw);
+                    widgets::form_row(ui, "Access key:", lw, |ui| {
+                        widgets::text_field(ui, &mut a.access_key, "AKIA…", fw);
                     });
-                    theme::form_row(ui, "Secret key:", lw, |ui| {
-                        theme::text_field_ext(ui, &mut a.secret, "", fw - 34.0, !d.show_secret);
+                    widgets::form_row(ui, "Secret key:", lw, |ui| {
+                        widgets::text_field_ext(ui, &mut a.secret, "", fw - 34.0, !d.show_secret);
                         let g = if d.show_secret { icon::EYE_SLASH } else { icon::EYE };
-                        if theme::tool_button(ui, g, if d.show_secret { "Ocultar" } else { "Mostrar" }, true).clicked() {
+                        if widgets::tool_button(ui, g, if d.show_secret { "Ocultar" } else { "Mostrar" }, true).clicked() {
                             d.show_secret = !d.show_secret;
                         }
                     });
                     if a.kind == AccountKind::Compatible {
-                        theme::form_row(ui, "", lw, |ui| {
+                        widgets::form_row(ui, "", lw, |ui| {
                             ui.checkbox(&mut a.path_style, "Endereço no estilo caminho (path-style)");
                         });
                     }
-                    theme::form_row(ui, "", lw, |ui| {
+                    widgets::form_row(ui, "", lw, |ui| {
                         ui.checkbox(&mut a.read_only, "Somente leitura")
                             .on_hover_text("Permite ver e baixar. Não deixa enviar, renomear, criar nem apagar.");
                     });
                     ui.add_space(8.0);
-                    theme::form_row(ui, "", lw, |ui| {
+                    widgets::form_row(ui, "", lw, |ui| {
                         if ui.add_enabled(!d.testing, egui::Button::new("Testar conexão")).clicked() {
                             test = Some(a.clone());
                         }
@@ -5417,7 +5396,7 @@ impl App {
                         }
                     });
                     if let Some(r) = &d.test_result {
-                        theme::form_row(ui, "", lw, |ui| {
+                        widgets::form_row(ui, "", lw, |ui| {
                             let (g, c, t) = match r {
                                 Ok(m) => (egui_phosphor::fill::CHECK_CIRCLE, p.success, m.as_str()),
                                 Err(e) => (egui_phosphor::fill::WARNING_CIRCLE, p.danger, e.as_str()),
@@ -5432,7 +5411,7 @@ impl App {
                         });
                     }
                     ui.add_space(6.0);
-                    theme::form_row(ui, "", lw, |ui| {
+                    widgets::form_row(ui, "", lw, |ui| {
                         ui.label(
                             RichText::new("A secret key é guardada no cofre de senhas do sistema.")
                                 .small()
@@ -5442,11 +5421,11 @@ impl App {
                 });
             });
             ui.add_space(14.0);
-            theme::sheet_footer(ui, |ui| {
-                if theme::primary_button(ui, "Salvar", true).clicked() {
+            widgets::sheet_footer(ui, |ui| {
+                if widgets::primary_button(ui, "Salvar", true).clicked() {
                     save = true;
                 }
-                if theme::secondary_button(ui, "Cancelar").clicked() {
+                if widgets::secondary_button(ui, "Cancelar").clicked() {
                     cancel = true;
                 }
             });
@@ -5490,12 +5469,12 @@ impl App {
         let p = theme::palette(ctx);
         let mut done = false;
         let mut cancel = false;
-        Self::sheet(ctx, "input", 360.0, |ui| {
+        widgets::sheet(ctx, "input", 360.0, |ui| {
             ui.label(RichText::new(&inp.title).font(theme::bold(15.0)).color(p.text));
             ui.add_space(4.0);
             ui.label(RichText::new(&inp.message).color(p.secondary));
             ui.add_space(10.0);
-            let r = theme::text_field(ui, &mut inp.value, "", ui.available_width());
+            let r = widgets::text_field(ui, &mut inp.value, "", ui.available_width());
             if inp.focus {
                 r.request_focus();
                 if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), r.id) {
@@ -5511,11 +5490,11 @@ impl App {
                 done = true;
             }
             ui.add_space(14.0);
-            theme::sheet_footer(ui, |ui| {
-                if theme::primary_button(ui, &inp.button, !inp.value.trim().is_empty()).clicked() {
+            widgets::sheet_footer(ui, |ui| {
+                if widgets::primary_button(ui, &inp.button, !inp.value.trim().is_empty()).clicked() {
                     done = true;
                 }
-                if theme::secondary_button(ui, "Cancelar").clicked() {
+                if widgets::secondary_button(ui, "Cancelar").clicked() {
                     cancel = true;
                 }
             });
@@ -5537,7 +5516,7 @@ impl App {
         let p = theme::palette(ctx);
         let mut yes = false;
         let mut no = false;
-        Self::sheet(ctx, "confirm", 380.0, |ui| {
+        widgets::sheet(ctx, "confirm", 380.0, |ui| {
             ui.horizontal_top(|ui| {
                 ui.label(RichText::new(egui_phosphor::fill::WARNING).font(theme::icon_fill(40.0)).color(p.warning));
                 ui.add_space(8.0);
@@ -5548,11 +5527,11 @@ impl App {
                 });
             });
             ui.add_space(16.0);
-            theme::sheet_footer(ui, |ui| {
-                if theme::destructive_button(ui, &c.button).clicked() {
+            widgets::sheet_footer(ui, |ui| {
+                if widgets::destructive_button(ui, &c.button).clicked() {
                     yes = true;
                 }
-                if theme::secondary_button(ui, "Cancelar").clicked() {
+                if widgets::secondary_button(ui, "Cancelar").clicked() {
                     no = true;
                 }
             });
@@ -5578,7 +5557,7 @@ impl App {
         let mut regenerate = false;
         let mut copy = None;
         let mut close = false;
-        Self::sheet(ctx, "share", 460.0, |ui| {
+        widgets::sheet(ctx, "share", 460.0, |ui| {
             ui.label(RichText::new("Compartilhar link").font(theme::bold(15.0)).color(p.text));
             ui.add_space(2.0);
             ui.add(egui::Label::new(RichText::new(s.key.rsplit('/').next().unwrap_or(&s.key)).color(p.secondary)).truncate());
@@ -5586,7 +5565,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("Expira em:");
                 let mut h = s.hours;
-                if theme::segmented(ui, &mut h, &[(1, "1 hora"), (24, "1 dia"), (72, "3 dias"), (168, "7 dias")]) {
+                if widgets::segmented(ui, &mut h, &[(1, "1 hora"), (24, "1 dia"), (72, "3 dias"), (168, "7 dias")]) {
                     s.hours = h;
                     regenerate = true;
                 }
@@ -5611,11 +5590,11 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new("Qualquer pessoa com o link pode baixar o arquivo até ele expirar.").small().color(p.tertiary));
             ui.add_space(14.0);
-            theme::sheet_footer(ui, |ui| {
-                if theme::primary_button(ui, "Copiar link", s.url.is_some()).clicked() {
+            widgets::sheet_footer(ui, |ui| {
+                if widgets::primary_button(ui, "Copiar link", s.url.is_some()).clicked() {
                     copy = s.url.clone();
                 }
-                if theme::secondary_button(ui, "Fechar").clicked() {
+                if widgets::secondary_button(ui, "Fechar").clicked() {
                     close = true;
                 }
             });
@@ -5645,12 +5624,12 @@ impl App {
         let mut run = false;
         let mut close = false;
         let remote = format!("{}/{}", self.bucket.as_deref().unwrap_or_default(), self.prefix);
-        Self::sheet(ctx, "sync", 560.0, |ui| {
+        widgets::sheet(ctx, "sync", 560.0, |ui| {
             ui.label(RichText::new("Sincronizar pasta").font(theme::bold(15.0)).color(p.text));
             ui.add_space(12.0);
             let lw = 110.0;
-            theme::form_row(ui, "Neste computador:", lw, |ui| {
-                theme::text_field(ui, &mut s.local, "Escolha uma pasta", 320.0);
+            widgets::form_row(ui, "Neste computador:", lw, |ui| {
+                widgets::text_field(ui, &mut s.local, "Escolha uma pasta", 320.0);
                 if ui.button("Escolher…").clicked() {
                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                         s.local = d.display().to_string();
@@ -5658,22 +5637,22 @@ impl App {
                     }
                 }
             });
-            theme::form_row(ui, "No bucket:", lw, |ui| {
+            widgets::form_row(ui, "No bucket:", lw, |ui| {
                 ui.label(RichText::new(remote.as_str()).color(p.secondary));
             });
-            theme::form_row(ui, "Direção:", lw, |ui| {
+            widgets::form_row(ui, "Direção:", lw, |ui| {
                 if ro {
                     ui.label(RichText::new("Bucket → Computador (conta somente leitura)").color(p.secondary));
                     return;
                 }
                 let mut d = s.direction;
-                if theme::segmented(ui, &mut d, &[(SyncDirection::LocalToRemote, "Computador → Bucket"), (SyncDirection::RemoteToLocal, "Bucket → Computador")]) {
+                if widgets::segmented(ui, &mut d, &[(SyncDirection::LocalToRemote, "Computador → Bucket"), (SyncDirection::RemoteToLocal, "Bucket → Computador")]) {
                     s.direction = d;
                     s.plan = None;
                 }
             });
-            theme::form_row(ui, "", lw, |ui| {
-                if theme::switch(ui, &mut s.delete_extra).changed() {
+            widgets::form_row(ui, "", lw, |ui| {
+                if widgets::switch(ui, &mut s.delete_extra).changed() {
                     s.plan = None;
                 }
                 ui.label("Apagar no destino o que não existe na origem");
@@ -5689,7 +5668,7 @@ impl App {
                 });
             }
             if let Some(plan) = &s.plan {
-                theme::separator(ui);
+                widgets::separator(ui);
                 ui.add_space(6.0);
                 if plan.is_empty() {
                     ui.horizontal(|ui| {
@@ -5722,16 +5701,16 @@ impl App {
                 }
             }
             ui.add_space(14.0);
-            theme::sheet_footer(ui, |ui| {
+            widgets::sheet_footer(ui, |ui| {
                 let ready = s.plan.as_ref().is_some_and(|p| !p.is_empty());
                 if ready {
-                    if theme::primary_button(ui, "Sincronizar", true).clicked() {
+                    if widgets::primary_button(ui, "Sincronizar", true).clicked() {
                         run = true;
                     }
-                } else if theme::primary_button(ui, "Comparar", !s.planning && !s.local.trim().is_empty()).clicked() {
+                } else if widgets::primary_button(ui, "Comparar", !s.planning && !s.local.trim().is_empty()).clicked() {
                     analyze = true;
                 }
-                if theme::secondary_button(ui, "Cancelar").clicked() {
+                if widgets::secondary_button(ui, "Cancelar").clicked() {
                     close = true;
                 }
             });
@@ -5784,7 +5763,7 @@ impl App {
                 // Title bar.
                 egui::Frame::NONE.inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if theme::tool_button(ui, icon::X, "Fechar (Espaço)", true).clicked() {
+                        if widgets::tool_button(ui, icon::X, "Fechar (Espaço)", true).clicked() {
                             close = true;
                         }
                         ui.add_space(6.0);
@@ -5794,13 +5773,13 @@ impl App {
                             if ui.button("Abrir").clicked() {
                                 open_it = true;
                             }
-                            if theme::tool_button(ui, icon::TRAY_ARROW_DOWN, "Baixar…", true).clicked() {
+                            if widgets::tool_button(ui, icon::TRAY_ARROW_DOWN, "Baixar…", true).clicked() {
                                 download = true;
                             }
                         });
                     });
                 });
-                theme::separator(ui);
+                widgets::separator(ui);
                 let body = ui.available_rect_before_wrap();
                 ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(12.0)), |ui| match &q.content {
                     PreviewContent::Loading => {
@@ -5825,11 +5804,11 @@ impl App {
                     PreviewContent::None(msg) => {
                         ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
                             ui.add_space(ui.available_height() * 0.3);
-                            let (g, c) = theme::file_glyph(&q.name);
-                            theme::big_icon(ui, g, 72.0, c.unwrap_or(p.secondary));
+                            let (g, c) = file_kind::file_glyph(&q.name);
+                            widgets::big_icon(ui, g, 72.0, c.unwrap_or(p.secondary));
                             ui.add_space(8.0);
                             ui.label(RichText::new(&q.name).font(theme::semibold(15.0)).color(p.text));
-                            ui.label(RichText::new(format!("{} — {}", theme::kind_label(&q.name, false), fmt_size(q.size))).color(p.secondary));
+                            ui.label(RichText::new(format!("{} — {}", file_kind::kind_label(&q.name, false), fmt_size(q.size))).color(p.secondary));
                             if !msg.is_empty() {
                                 ui.add_space(4.0);
                                 ui.label(RichText::new(msg).small().color(p.tertiary));
@@ -6008,114 +5987,6 @@ fn inspector_header(ui: &mut Ui, p: &Palette, glyph: &str, color: Option<Color32
     });
 }
 
-fn info_grid(ui: &mut Ui, p: &Palette, id: &str, f: impl FnOnce(&mut dyn FnMut(&str, String))) {
-    let width = ui.available_width();
-    egui::Grid::new(id).num_columns(2).spacing([10.0, 7.0]).min_col_width(70.0).show(ui, |ui| {
-        let mut row = |k: &str, v: String| {
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                ui.label(RichText::new(k).small().color(p.secondary));
-            });
-            ui.add(egui::Label::new(RichText::new(v).small().color(p.text)).wrap().selectable(true));
-            ui.end_row();
-        };
-        let _ = width;
-        f(&mut row);
-    });
-}
-
-fn menu_item(ui: &mut Ui, label: &str, shortcut: Option<String>) -> bool {
-    let mut b = egui::Button::new(label).frame(false);
-    if let Some(s) = shortcut {
-        b = b.shortcut_text(RichText::new(s).color(theme::palette(ui.ctx()).tertiary));
-    }
-    let clicked = ui.add(b).clicked();
-    if clicked {
-        ui.close();
-    }
-    clicked
-}
-
-/// Shortcut text in the platform's style: ⌘⇧N on macOS, Ctrl+Shift+N elsewhere.
-fn sc(cmd: bool, shift: bool, key: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("{}{}{}", if shift { "⇧" } else { "" }, if cmd { "⌘" } else { "" }, key)
-    } else {
-        let mut s = String::new();
-        if cmd {
-            s.push_str("Ctrl+");
-        }
-        if shift {
-            s.push_str("Shift+");
-        }
-        s.push_str(key);
-        s
-    }
-}
-
-fn enter_label() -> String {
-    if cfg!(target_os = "macos") { "↩".into() } else { "Enter".into() }
-}
-
-fn delete_label() -> String {
-    if cfg!(target_os = "macos") { "⌘⌫".into() } else { "Delete".into() }
-}
-
-fn fmt_size(n: u64) -> String {
-    // Finder uses decimal units (1 KB = 1000 bytes).
-    if n < 1000 {
-        return if n == 1 { "1 byte".into() } else { format!("{n} bytes") };
-    }
-    let units = ["KB", "MB", "GB", "TB", "PB"];
-    let mut v = n as f64 / 1000.0;
-    let mut u = 0;
-    while v >= 1000.0 && u < units.len() - 1 {
-        v /= 1000.0;
-        u += 1;
-    }
-    let s = if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
-    format!("{} {}", s.replace('.', ","), units[u])
-}
-
-fn group_digits(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
-}
-
-fn fmt_eta(secs: f64) -> String {
-    let s = secs.round() as u64;
-    if s < 60 {
-        format!("{s} s")
-    } else if s < 3600 {
-        format!("{} min", s.div_ceil(60))
-    } else {
-        format!("{} h {} min", s / 3600, (s % 3600) / 60)
-    }
-}
-
-/// "Hoje 14:02", "Ontem 09:10", or "12 de mar. de 2025 18:40", like Finder.
-fn fmt_date(d: chrono::DateTime<chrono::Utc>) -> String {
-    use chrono::Datelike;
-    let local = d.with_timezone(&chrono::Local);
-    let today = chrono::Local::now().date_naive();
-    let date = local.date_naive();
-    let time = local.format("%H:%M");
-    if date == today {
-        format!("Hoje {time}")
-    } else if Some(date) == today.pred_opt() {
-        format!("Ontem {time}")
-    } else {
-        const M: [&str; 12] = ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez."];
-        format!("{} de {} de {} {time}", local.day(), M[local.month0() as usize], local.year())
-    }
-}
-
 fn permission_label(p: &str) -> &str {
     match p {
         "FULL_CONTROL" => "Controle total",
@@ -6197,20 +6068,6 @@ fn preview_from_bytes(ctx: &egui::Context, name: &str, bytes: Vec<u8>, total: u6
     }
 }
 
-async fn download_version_to(session: &Session, bucket: &str, key: &str, version: &str, path: &std::path::Path) -> Result<()> {
-    use crate::s3::S3Ctx;
-    use tokio::io::AsyncWriteExt;
-    let client = session.client(bucket).await;
-    let mut resp = client.get_object().bucket(bucket).key(key).version_id(version).send().await.s3()?;
-    let mut file = tokio::fs::File::create(path).await?;
-    while let Some(chunk) = resp.body.next().await {
-        let chunk = chunk.map_err(|e| anyhow::anyhow!("{e}"))?;
-        file.write_all(&chunk).await?;
-    }
-    file.flush().await?;
-    Ok(())
-}
-
 /// Natural sort: "file2" before "file10".
 fn natord(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
@@ -6252,14 +6109,6 @@ fn natord(a: &str, b: &str) -> std::cmp::Ordering {
 mod ui_tests {
     use super::*;
 
-    #[test]
-    fn sizes_like_finder() {
-        assert_eq!(fmt_size(0), "0 bytes");
-        assert_eq!(fmt_size(999), "999 bytes");
-        assert_eq!(fmt_size(1500), "1,5 KB");
-        assert_eq!(fmt_size(20_971_643), "21 MB");
-    }
-
     fn account(id: &str) -> Account {
         Account { id: id.into(), access_key: "k".into(), secret: "s".into(), ..Default::default() }
     }
@@ -6286,36 +6135,6 @@ mod ui_tests {
         // The open account was removed; the list may be empty.
         assert_eq!(connect_after_edit(&old, &old[1..], Some("a"), Some(0)), None);
         assert_eq!(connect_after_edit(&old, &[], Some("a"), Some(0)), None);
-    }
-
-    /// A sheet that grew for a long error goes back to its size without it.
-    #[test]
-    fn sheet_shrinks_back() {
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let height = |extra: f32| {
-            let mut h = 0.0;
-            for _ in 0..4 {
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 900.0))),
-                    ..Default::default()
-                };
-                let mut out = 0.0;
-                let output = ctx.run_ui(input, |ui| {
-                    let r = App::sheet(ui.ctx(), "test", 300.0, |ui| {
-                        ui.add_space(100.0 + extra);
-                        theme::sheet_footer(ui, |ui| ui.button("Salvar"));
-                    });
-                    out = r.response.rect.height();
-                });
-                output.drop_without_applying_deltas();
-                h = out;
-            }
-            h
-        };
-        let small = height(0.0);
-        assert!(height(400.0) >= small + 399.0);
-        assert!((height(0.0) - small).abs() < 1.0);
     }
 
     #[test]

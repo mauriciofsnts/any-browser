@@ -6,10 +6,10 @@
 //! S3_TEST_ENDPOINT=http://127.0.0.1:8014 S3_TEST_ACCESS_KEY=… S3_TEST_SECRET_KEY=… cargo test
 //! ```
 
-use crate::accounts::{Account, AccountKind};
-use crate::s3::{Pages, Session};
-use crate::sync::{self, ActionKind, SyncDirection};
-use crate::transfer::{Direction, Manager, Resume, Saved, Status};
+use crate::core::accounts::{Account, AccountKind};
+use crate::core::s3::{Pages, Session};
+use crate::core::sync::{self, ActionKind, SyncDirection};
+use crate::core::transfer::{Direction, Manager, Resume, Saved, Status};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -367,21 +367,21 @@ async fn resume_search_trash() {
     assert!(found[0].is_dir && found[0].key == "docs/relatorios/");
 
     // Trash: a folder goes in and comes back intact, and stays out of search.
-    let in_trash = crate::trash::trash_key("docs/", 1, 1);
+    let in_trash = crate::core::trash::trash_key("docs/", 1, 1);
     session.copy_tree(&bucket, "docs/", &bucket, &in_trash, true).await.unwrap();
     assert!(session.list_all(&bucket, "docs/").await.unwrap().is_empty());
     let mut found = Vec::new();
     session.search(&bucket, "", "final", 100, Pages::first(9), Default::default(), |e, _| found.extend(e)).await.unwrap();
     assert!(found.is_empty(), "{found:?}");
     let mut folders = Vec::new();
-    session.list_folder(&bucket, crate::trash::PREFIX, Pages::first(9), |e, _| folders.extend(e)).await.unwrap();
-    let shown: Vec<_> = folders.iter().filter_map(crate::trash::entry_for).collect();
+    session.list_folder(&bucket, crate::core::trash::PREFIX, Pages::first(9), |e, _| folders.extend(e)).await.unwrap();
+    let shown: Vec<_> = folders.iter().filter_map(crate::core::trash::entry_for).collect();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].name, "docs");
-    let (original, _) = crate::trash::parse(&shown[0].key).unwrap();
+    let (original, _) = crate::core::trash::parse(&shown[0].key).unwrap();
     session.copy_tree(&bucket, &shown[0].key, &bucket, &original, true).await.unwrap();
     assert!(session.head(&bucket, "docs/relatorios/Video final.txt").await.is_ok());
-    session.delete_keys(&bucket, &[crate::trash::PREFIX.to_string()]).await.unwrap();
+    session.delete_keys(&bucket, &[crate::core::trash::PREFIX.to_string()]).await.unwrap();
 
     session.delete_keys(&bucket, &["docs/".into(), "media/".into()]).await.unwrap();
     assert!(session.list_all(&bucket, "").await.unwrap().is_empty(), "{:?}", session.list_all(&bucket, "").await.unwrap());
@@ -461,7 +461,7 @@ async fn paged_listing() {
 
 #[test]
 fn safe_paths() {
-    use crate::transfer::safe_local_path;
+    use crate::core::local_files::safe_local_path;
     let root = std::path::Path::new("root");
     assert!(safe_local_path(root, "a/b.txt").is_some());
     assert!(safe_local_path(root, "../evil").is_none());
@@ -473,7 +473,7 @@ fn safe_paths() {
 #[test]
 fn copy_source_encoding() {
     assert_eq!(
-        crate::s3::copy_source("b", "pasta com espaço/ç+1.txt", None),
+        crate::core::s3::copy_source("b", "pasta com espaço/ç+1.txt", None),
         "b/pasta%20com%20espa%C3%A7o/%C3%A7%2B1.txt"
     );
 }

@@ -1,0 +1,189 @@
+//! Text fields, switches and segmented controls.
+
+use crate::ui::theme::{ic, icon, icon_fill, lerp_color, palette, semibold};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+/// Rounded search field with a magnifier and a clear button.
+pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    let p = palette(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(7), p.search);
+    ui.painter().text(
+        pos2(rect.left() + 13.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        icon::MAGNIFYING_GLASS,
+        ic(14.0),
+        p.secondary,
+    );
+    let clear_w = if text.is_empty() { 0.0 } else { 22.0 };
+    let edit_rect = Rect::from_min_max(
+        pos2(rect.left() + 26.0, rect.top()),
+        pos2(rect.right() - 6.0 - clear_w, rect.bottom()),
+    );
+    // A child Ui inside the rect already allocated: `ui.put` would move the
+    // parent's cursor again and, in a right-to-left toolbar, let the next
+    // button overlap the field.
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(edit_rect)
+            .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
+    );
+    let resp = child.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(RichText::new(hint).color(p.tertiary))
+            .frame(egui::Frame::NONE)
+            .align(egui::Align2::LEFT_CENTER)
+            .margin(Margin::symmetric(0, 4)),
+    );
+    if !text.is_empty() {
+        let r = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(18.0, 18.0));
+        let c = ui.interact(r, resp.id.with("clear"), Sense::click());
+        ui.painter().text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            egui_phosphor::fill::X_CIRCLE,
+            icon_fill(14.0),
+            if c.hovered() { p.secondary } else { p.tertiary },
+        );
+        if c.clicked() {
+            text.clear();
+            let mut r = resp.clone();
+            r.mark_changed();
+            return r;
+        }
+    }
+    resp
+}
+
+/// A text field drawn like an AppKit text field.
+pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    text_field_ext(ui, text, hint, width, false)
+}
+
+pub fn text_field_ext(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    password: bool,
+) -> Response {
+    let p = palette(ui.ctx());
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(RichText::new(hint).color(p.tertiary))
+            .password(password)
+            .desired_width(width)
+            .margin(Margin::symmetric(8, 5)),
+    )
+}
+
+/// iOS/macOS style switch.
+pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
+    let p = palette(ui.ctx());
+    let size = vec2(34.0, 20.0);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let off = if p.dark {
+        Color32::from_rgb(72, 72, 76)
+    } else {
+        Color32::from_rgb(222, 222, 226)
+    };
+    let bg = lerp_color(off, p.accent, t);
+    ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
+    let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
+    let knob = pos2(x, rect.center().y);
+    ui.painter().circle_filled(knob + vec2(0.0, 0.6), 8.6, Color32::from_black_alpha(40));
+    ui.painter().circle_filled(knob, 8.0, Color32::WHITE);
+    resp
+}
+
+/// A segmented control. Returns true when the value changed.
+pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    let p = palette(ui.ctx());
+    let font = FontId::proportional(12.5);
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|(_, l)| {
+            ui.ctx().fonts_mut(|f| f.layout_no_wrap(l.to_string(), font.clone(), p.text))
+                .size()
+                .x
+                + 22.0
+        })
+        .collect();
+    let total: f32 = widths.iter().sum::<f32>() + 4.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(total, 26.0), Sense::hover());
+    let track = if p.dark {
+        Color32::from_rgb(52, 52, 55)
+    } else {
+        Color32::from_rgb(228, 228, 232)
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(7), track);
+    let mut changed = false;
+    let mut x = rect.left() + 2.0;
+    for ((v, label), w) in options.iter().zip(widths) {
+        let r = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(w, rect.height() - 4.0));
+        let id = ui.scope_id().with(("seg", label));
+        let resp = ui.interact(r, id, Sense::click());
+        let selected = *value == *v;
+        if selected {
+            ui.painter().rect(
+                r,
+                CornerRadius::same(5),
+                if p.dark { Color32::from_rgb(99, 99, 102) } else { Color32::WHITE },
+                Stroke::NONE,
+                StrokeKind::Inside,
+            );
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(5), p.hover);
+        }
+        ui.painter().text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            *label,
+            if selected { semibold(12.5) } else { font.clone() },
+            p.text,
+        );
+        if resp.clicked() && !selected {
+            *value = *v;
+            changed = true;
+        }
+        x += w;
+    }
+    changed
+}
+
+/// A segmented control of icons, like the view switcher in Finder's toolbar.
+pub fn icon_segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str, &str)]) -> bool {
+    let p = palette(ui.ctx());
+    let seg = vec2(30.0, 22.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(seg.x * options.len() as f32 + 4.0, seg.y + 4.0), Sense::hover());
+    let track = if p.dark { Color32::from_rgb(52, 52, 55) } else { Color32::from_rgb(228, 228, 232) };
+    ui.painter().rect_filled(rect, CornerRadius::same(7), track);
+    let mut changed = false;
+    for (i, (v, glyph, tip)) in options.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(rect.left() + 2.0 + i as f32 * seg.x, rect.top() + 2.0), seg);
+        let resp = ui.interact(r, ui.scope_id().with(("iseg", i)), Sense::click()).on_hover_text(*tip);
+        let selected = *value == *v;
+        if selected {
+            ui.painter().rect_filled(r, CornerRadius::same(5), if p.dark { Color32::from_rgb(99, 99, 102) } else { Color32::WHITE });
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(5), p.hover);
+        }
+        ui.painter().text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            *glyph,
+            ic(15.0),
+            if selected { p.text } else { p.secondary },
+        );
+        if resp.clicked() && !selected {
+            *value = *v;
+            changed = true;
+        }
+    }
+    changed
+}

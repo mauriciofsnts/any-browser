@@ -6,7 +6,7 @@
 //!
 //! `.anybrowser-trash/<millis>-<n>~<original key, %-encoded>/<name>[/…]`
 
-use crate::s3::Entry;
+use crate::core::s3::Entry;
 use chrono::{DateTime, TimeZone, Utc};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 

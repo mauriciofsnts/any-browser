@@ -246,16 +246,24 @@ acima de 5 GB não podem ser movidos assim (use "Apagar para sempre").
 
 ```
 src/
-├── main.rs       janela e runtime assíncrono
-├── app.rs        interface: barra de ferramentas, lista, ícones, galeria, abas, folhas
-├── theme.rs      tema no estilo Apple (cores, fontes, controles)
-├── s3.rs         operações no S3 (listar, buscar, copiar, versões, ACL…)
-├── transfer.rs   fila de transferências com pausa, retomada e persistência
-├── sync.rs       plano de sincronização de pastas
-├── trash.rs      Lixeira por bucket
-├── accounts.rs   contas e cofre de senhas
-└── tests.rs      testes de ponta a ponta
+├── main.rs            janela e runtime assíncrono
+├── app.rs             telas: barra de ferramentas, lista, ícones, galeria, abas, folhas
+├── core/              tudo que não é interface
+│   ├── accounts.rs    contas e cofre de senhas
+│   ├── s3/            operações no S3 (buckets, listagem e busca, objetos, versões, ACL)
+│   ├── transfer/      fila de transferências com pausa, retomada e persistência
+│   ├── sync.rs        plano de sincronização de pastas
+│   ├── trash.rs       Lixeira por bucket
+│   └── local_files.rs pastas do computador
+├── ui/                aparência e controles reutilizáveis
+│   ├── theme.rs       tema no estilo Apple (cores, fontes)
+│   ├── widgets/       botões, campos, folhas, menus…
+│   ├── format.rs      tamanhos, datas e durações em texto
+│   └── file_kind.rs   ícone e tipo de um arquivo pelo nome
+└── tests.rs           testes de ponta a ponta
 ```
+
+`app` usa `core` e `ui`; `core` e `ui` não usam `app` nem um ao outro.
 
 ### Testes
 

@@ -2,13 +2,9 @@
 
 use eframe::egui;
 
-mod accounts;
 mod app;
-mod s3;
-mod sync;
-mod theme;
-mod transfer;
-mod trash;
+mod core;
+mod ui;
 
 #[cfg(test)]
 mod tests;
