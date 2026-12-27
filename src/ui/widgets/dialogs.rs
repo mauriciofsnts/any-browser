@@ -1,6 +1,7 @@
 //! Ready-made dialogs: a question and its answer.
 
-use super::{destructive_button, secondary_button, sheet, sheet_footer};
+use super::fields::focus_and_select;
+use super::{destructive_button, primary_button, secondary_button, sheet, sheet_footer, text_field};
 use crate::ui::theme::{bold, icon_fill, palette};
 use eframe::egui::{self, Key, RichText};
 
@@ -35,9 +36,49 @@ pub fn confirm(ctx: &egui::Context, title: &str, text: &str, button: &str) -> Op
     }
 }
 
+/// Asks for a line of text, edited in `value`. While `focus` is set the field
+/// takes the focus with everything selected. Returns `Some(true)` to go ahead
+/// (never with a blank value), `Some(false)` to give up.
+pub fn prompt(
+    ctx: &egui::Context,
+    title: &str,
+    message: &str,
+    value: &mut String,
+    button: &str,
+    focus: &mut bool,
+) -> Option<bool> {
+    let p = palette(ctx);
+    let mut done = false;
+    let mut cancel = false;
+    sheet(ctx, "input", 360.0, |ui| {
+        ui.label(RichText::new(title).font(bold(15.0)).color(p.text));
+        ui.add_space(4.0);
+        ui.label(RichText::new(message).color(p.secondary));
+        ui.add_space(10.0);
+        let r = text_field(ui, value, "", ui.available_width());
+        if std::mem::take(focus) {
+            focus_and_select(ui, &r, value.chars().count());
+        }
+        done = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        ui.add_space(14.0);
+        sheet_footer(ui, |ui| {
+            done |= primary_button(ui, button, !value.trim().is_empty()).clicked();
+            cancel = secondary_button(ui, "Cancelar").clicked();
+        });
+    });
+    if done && !value.trim().is_empty() {
+        Some(true)
+    } else if cancel || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Event;
     use crate::ui::widgets::test_ui::{context, frame, press};
 
     #[test]
@@ -48,5 +89,27 @@ mod tests {
         assert_eq!(ask(vec![press(Key::Enter)]), Some(true));
         assert_eq!(ask(vec![press(Key::Escape)]), Some(false));
         assert_eq!(ask(vec![]), None);
+    }
+    #[test]
+    fn prompt_replaces_the_value_and_refuses_blank() {
+        let ctx = context();
+        let (mut value, mut focus) = ("nova pasta".to_string(), true);
+        let mut ask = |events| {
+            let answer = frame(&ctx, events, |ui| prompt(ui.ctx(), "Nova pasta", "Nome:", &mut value, "Criar", &mut focus));
+            (answer, value.clone())
+        };
+        assert_eq!(ask(vec![]).0, None);
+        assert_eq!(ask(vec![Event::Text(" ".into())]), (None, " ".into()));
+        assert_eq!(ask(vec![press(Key::Enter)]).0, None);
+        assert_eq!(ask(vec![press(Key::Escape)]).0, Some(false));
+
+        let (mut value, mut focus) = ("nova pasta".to_string(), true);
+        let mut ask = |events| {
+            let answer = frame(&ctx, events, |ui| prompt(ui.ctx(), "Nova pasta", "Nome:", &mut value, "Criar", &mut focus));
+            (answer, value.clone())
+        };
+        ask(vec![]);
+        ask(vec![Event::Text("fotos".into())]);
+        assert_eq!(ask(vec![press(Key::Enter)]), (Some(true), "fotos".into()));
     }
 }

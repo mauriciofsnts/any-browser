@@ -187,3 +187,15 @@ pub fn icon_segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: 
     }
     changed
 }
+
+/// Focuses a text field with its first `chars` characters selected.
+pub(super) fn focus_and_select(ui: &Ui, field: &Response, chars: usize) {
+    field.request_focus();
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field.id) {
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(chars),
+        )));
+        state.store(ui.ctx(), field.id);
+    }
+}
