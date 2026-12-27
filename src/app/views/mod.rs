@@ -11,7 +11,7 @@ use crate::core::trash;
 use crate::ui::format::group_digits;
 use crate::ui::theme::{self, icon};
 use crate::ui::widgets;
-use eframe::egui::{self, Align, Key, Layout, Margin, RichText, Stroke, Ui};
+use eframe::egui::{self, Align, Layout, RichText, Stroke, Ui};
 use std::time::{Duration, Instant};
 
 impl App {
@@ -255,37 +255,5 @@ fn item_response(resp: &egui::Response, vi: usize, selected: bool, n_selected: u
 /// The text field for renaming in place. Returns `Some(true)` to commit and
 /// `Some(false)` to cancel.
 fn rename_editor(ui: &mut Ui, r: &mut Rename, width: f32) -> Option<bool> {
-    let resp = ui.add(
-        egui::TextEdit::singleline(&mut r.text)
-            .desired_width(width)
-            .margin(Margin::symmetric(4, 1)),
-    );
-    if r.focus {
-        resp.request_focus();
-        // Select the name without the extension, like Finder.
-        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
-            let stem = if r.is_dir {
-                r.text.chars().count()
-            } else {
-                r.text
-                    .rfind('.')
-                    .filter(|&i| i > 0)
-                    .map(|i| r.text[..i].chars().count())
-                    .unwrap_or(r.text.chars().count())
-            };
-            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
-                egui::text::CCursor::new(stem),
-            )));
-            state.store(ui.ctx(), resp.id);
-        }
-        r.focus = false;
-    }
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
-        Some(false)
-    } else if resp.lost_focus() {
-        Some(true)
-    } else {
-        None
-    }
+    widgets::name_field(ui, &mut r.text, r.is_dir, &mut r.focus, width)
 }
