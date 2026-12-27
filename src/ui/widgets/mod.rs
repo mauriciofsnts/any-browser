@@ -11,6 +11,7 @@ mod menu;
 mod progress;
 mod sheet;
 mod sidebar;
+mod toasts;
 
 pub use buttons::*;
 pub use decor::*;
@@ -22,6 +23,7 @@ pub use menu::*;
 pub use progress::*;
 pub use sheet::*;
 pub use sidebar::*;
+pub use toasts::*;
 
 /// Runs single frames without a window, for the tests of the controls.
 #[cfg(test)]

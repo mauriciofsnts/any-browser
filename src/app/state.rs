@@ -229,21 +229,6 @@ pub(super) struct QuickLook {
     pub(super) content: PreviewContent,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum ToastKind {
-    Info,
-    Success,
-    Error,
-}
-
-pub(super) struct Toast {
-    pub(super) text: String,
-    pub(super) kind: ToastKind,
-    pub(super) until: Instant,
-    /// Shows a "Desfazer" button.
-    pub(super) undo: bool,
-}
-
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct UiState {
     pub(super) last_account: Option<String>,

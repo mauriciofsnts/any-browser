@@ -21,13 +21,14 @@ use crate::core::sync::Action;
 use crate::core::transfer::{self, Direction, Manager, Status};
 use crate::core::trash;
 use crate::ui::theme;
+use crate::ui::widgets::Toasts;
 use anyhow::Result;
 use demo::Demo;
 use eframe::egui::{self, Margin, Stroke, Ui};
 use preview::{THUMB_DOWNLOADS, preview_from_bytes};
 use state::{
     AccountsSheet, Clip, Confirm, Input, Inspector, PreviewContent, QuickLook, Rename, SearchScope,
-    ShareSheet, SortColumn, SyncSheet, TabState, Thumb, Toast, UiState, UndoOp, ViewMode,
+    ShareSheet, SortColumn, SyncSheet, TabState, Thumb, UiState, UndoOp, ViewMode,
     ui_state_path,
 };
 use std::collections::HashSet;
@@ -134,7 +135,7 @@ pub struct App {
     active_tab: usize,
 
     busy: usize,
-    toasts: Vec<Toast>,
+    toasts: Toasts,
 
     show_sidebar: bool,
     show_inspector: bool,
@@ -253,7 +254,7 @@ impl App {
             tabs: vec![None],
             active_tab: 0,
             busy: 0,
-            toasts: Vec::new(),
+            toasts: Toasts::default(),
             show_sidebar: !state.hide_sidebar,
             show_inspector: state.show_inspector,
             inspector: Inspector::new(),
