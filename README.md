@@ -75,8 +75,10 @@ dezenas de milhares de arquivos sem travar.
 - Várias contas, AWS ou endpoint compatível, com path-style opcional
 - Desconectar, reconectar e remover contas pelo menu da conta, na barra lateral.
   Remover tira a conta só do Any Browser: nada muda no S3
-- Modo somente leitura por conta: dá para ver, baixar e gerar links, sem enviar,
-  renomear, criar nem apagar
+- Somente leitura por padrão: dá para ver, baixar e gerar links. Enviar, criar,
+  renomear, mover e apagar só depois de habilitar a edição, conta por conta, no
+  menu da conta ou no cadeado da barra de ferramentas. Contas salvas por versões
+  anteriores também começam em somente leitura
 - A secret key fica no cofre de senhas do sistema (Secret Service no Linux,
   Credential Manager no Windows, Keychain no macOS)
 

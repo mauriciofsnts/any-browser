@@ -57,8 +57,7 @@ impl App {
                 }
                 ui.separator();
                 if let Some(a) = &current {
-                    let check = if a.read_only { "✓" } else { "   " };
-                    toggle = menu_item(ui, &format!("{check}  Somente leitura"), None);
+                    toggle = menu_item(ui, if a.read_only { "Habilitar edição…" } else { "Voltar para somente leitura" }, None);
                     ui.separator();
                     reconnect = menu_item(ui, "Reconectar", None);
                     disconnect = menu_item(ui, "Desconectar", None);
@@ -78,7 +77,10 @@ impl App {
                 self.open_accounts_sheet();
             }
             if toggle {
-                self.toggle_read_only();
+                match &current {
+                    Some(a) if !a.read_only => self.set_read_only(&a.id, true),
+                    _ => self.ask_enable_editing(),
+                }
             }
             if reconnect {
                 self.reconnect();

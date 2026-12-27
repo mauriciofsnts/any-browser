@@ -28,8 +28,10 @@ pub struct Account {
     pub access_key: String,
     #[serde(default)]
     pub path_style: bool,
-    /// Only browse and download: nothing in the buckets can be changed.
-    #[serde(default)]
+    /// Only browse and download: nothing in the buckets can be changed. On
+    /// unless the user turned editing on, also for accounts saved before this
+    /// field existed.
+    #[serde(default = "read_only_by_default")]
     pub read_only: bool,
     /// Only set when the system keyring could not be used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,12 +41,17 @@ pub struct Account {
     pub secret: String,
 }
 
+fn read_only_by_default() -> bool {
+    true
+}
+
 impl Account {
     pub fn new_blank() -> Self {
         Account {
             id: format!("{:x}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)),
             name: "Nova conta".into(),
             region: "us-east-1".into(),
+            read_only: read_only_by_default(),
             ..Default::default()
         }
     }
@@ -142,5 +149,22 @@ pub fn save(accounts: &mut [Account]) -> Result<()> {
 pub fn forget_secret(id: &str) {
     if let Ok(e) = keyring_entry(id) {
         let _ = e.delete_credential();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_is_off_until_turned_on() {
+        assert!(Account::new_blank().read_only);
+        // As saved by 0.1.0, which had no read-only mode.
+        let old = r#"{"id":"1","name":"a","kind":"Aws","region":"us-east-1","access_key":"k"}"#;
+        let mut account: Account = serde_json::from_str(old).unwrap();
+        assert!(account.read_only);
+        account.read_only = false;
+        let saved = serde_json::to_string(&account).unwrap();
+        assert!(!serde_json::from_str::<Account>(&saved).unwrap().read_only);
     }
 }

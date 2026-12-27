@@ -108,6 +108,8 @@ pub(super) struct Clip {
 pub(super) enum ConfirmAction {
     /// Forget an account (by id) in this app; nothing changes on the server.
     RemoveAccount(String),
+    /// Let an account (by id) change what is on the server.
+    EnableEditing(String),
     DeleteKeys { bucket: String, keys: Vec<String> },
     EmptyTrash(String),
     DeleteBucket(String),

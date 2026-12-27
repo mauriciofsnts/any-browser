@@ -55,8 +55,10 @@ impl App {
             }
             if ro {
                 ui.add_space(6.0);
-                ui.label(RichText::new(icon::LOCK_SIMPLE).font(theme::ic(14.0)).color(p.secondary))
-                    .on_hover_text("Somente leitura: dá para ver e baixar, sem alterar nada");
+                let tip = "Somente leitura: dá para ver e baixar, sem alterar nada. Clique para habilitar a edição";
+                if widgets::tool_button(ui, icon::LOCK_SIMPLE, tip, true).clicked() {
+                    self.ask_enable_editing();
+                }
             }
             if self.listing || self.busy > 0 {
                 ui.add_space(6.0);

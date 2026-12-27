@@ -26,6 +26,10 @@ impl App {
             self.remove_account(id);
             return;
         }
+        if let ConfirmAction::EnableEditing(id) = &action {
+            self.set_read_only(id, false);
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -87,7 +91,7 @@ impl App {
                 });
             }
             ConfirmAction::RunSync => self.run_sync(),
-            ConfirmAction::RemoveAccount(_) => {} // handled above
+            ConfirmAction::RemoveAccount(_) | ConfirmAction::EnableEditing(_) => {} // handled above
         }
     }
 }

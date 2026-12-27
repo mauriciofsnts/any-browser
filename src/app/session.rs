@@ -182,7 +182,7 @@ impl App {
     pub(super) fn deny_write(&mut self) -> bool {
         let deny = self.read_only();
         if deny {
-            self.toast_info("Esta conta está em modo somente leitura.");
+            self.toast_info("Somente leitura. Habilite a edição no menu da conta.");
         }
         deny
     }
@@ -197,22 +197,33 @@ impl App {
         }
     }
 
-    pub(super) fn toggle_read_only(&mut self) {
-        let Some(i) = self.account else { return };
-        let on = !self.accounts[i].read_only;
-        self.accounts[i].read_only = on;
+    /// The only way to turn editing on: it says what is at stake first.
+    pub(super) fn ask_enable_editing(&mut self) {
+        let Some(a) = self.account.and_then(|i| self.accounts.get(i)) else { return };
+        self.confirm = Some(Confirm {
+            title: format!("Habilitar edição em \"{}\"?", a.name),
+            text: "Você poderá enviar, criar, renomear, mover e apagar direto no S3. O que for apagado para sempre ou substituído não tem volta: o Any Browser não consegue recuperar.".into(),
+            button: "Habilitar edição".into(),
+            action: ConfirmAction::EnableEditing(a.id.clone()),
+        });
+    }
+
+    pub(super) fn set_read_only(&mut self, id: &str, on: bool) {
+        let Some(i) = self.accounts.iter().position(|a| a.id == id) else { return };
+        let before = std::mem::replace(&mut self.accounts[i].read_only, on);
         if let Err(e) = self.save_accounts() {
-            self.accounts[i].read_only = !on;
+            self.accounts[i].read_only = before;
             self.toast_error(format!("Não foi possível salvar: {e:#}"));
             return;
         }
-        let id = self.accounts[i].id.clone();
-        self.transfers.set_read_only(&id, on);
-        self.apply_read_only(on);
+        self.transfers.set_read_only(id, on);
+        if self.account == Some(i) {
+            self.apply_read_only(on);
+        }
         self.toast_info(if on {
             "Somente leitura: dá para ver e baixar, sem alterar nada"
         } else {
-            "Edição liberada nesta conta"
+            "Edição habilitada nesta conta"
         });
     }
 

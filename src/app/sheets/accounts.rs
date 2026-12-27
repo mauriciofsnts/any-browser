@@ -120,8 +120,12 @@ impl App {
                         });
                     }
                     widgets::form_row(ui, "", lw, |ui| {
-                        ui.checkbox(&mut a.read_only, "Somente leitura")
-                            .on_hover_text("Permite ver e baixar. Não deixa enviar, renomear, criar nem apagar.");
+                        let text = if a.read_only {
+                            "Somente leitura. Para alterar arquivos, conecte e habilite a edição no menu da conta."
+                        } else {
+                            "Edição habilitada. Dá para voltar para somente leitura no menu da conta."
+                        };
+                        ui.add(egui::Label::new(RichText::new(text).small().color(p.secondary)).wrap());
                     });
                     ui.add_space(8.0);
                     widgets::form_row(ui, "", lw, |ui| {
