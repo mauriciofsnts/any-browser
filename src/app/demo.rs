@@ -2,7 +2,7 @@
 
 use super::App;
 use super::state::{SearchScope, ViewMode};
-use crate::core::transfer::Direction;
+use crate::core::transfer::{Direction, NewTransfer};
 use crate::core::trash;
 use eframe::egui;
 use std::path::PathBuf;
@@ -88,9 +88,6 @@ impl App {
                 if d.show.contains("accounts") {
                     self.open_accounts_sheet();
                 }
-                if d.show.contains("nothumbs") {
-                    self.toggle_thumbnails();
-                }
                 if d.show.contains("disconnected") {
                     self.disconnect();
                 }
@@ -112,7 +109,10 @@ impl App {
                     // Some long-running downloads to show progress.
                     if let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) {
                         for e in self.entries.iter().filter(|e| !e.is_dir).take(4) {
-                            self.transfers.enqueue(session.clone(), Direction::Download, bucket.clone(), e.key.clone(), std::env::temp_dir().join("any-browser-demo").join(&e.name), e.size, None, false);
+                            self.transfers.enqueue(
+                                session.clone(),
+                                NewTransfer::new(Direction::Download, bucket.clone(), e.key.clone(), std::env::temp_dir().join("any-browser-demo").join(&e.name), e.size),
+                            );
                         }
                     }
                 }

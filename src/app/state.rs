@@ -242,7 +242,7 @@ pub(super) struct UiState {
     #[serde(default)]
     pub(super) show_inspector: bool,
     #[serde(default)]
-    pub(super) hide_thumbnails: bool,
+    pub(super) show_thumbnails: bool,
     /// 0 list, 1 icons, 2 gallery.
     #[serde(default)]
     pub(super) view: u8,

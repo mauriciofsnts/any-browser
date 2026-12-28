@@ -2,12 +2,12 @@
 
 use super::download::{download, part_path};
 use super::upload::upload;
-use super::{Direction, Resume, Saved, Status, Transfer};
+use super::{Direction, NewTransfer, Resume, Saved, Status, Transfer};
 use crate::core::s3::Session;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
 const CONCURRENT_TRANSFERS: usize = 4;
@@ -150,42 +150,21 @@ impl Manager {
         let mut n = 0;
         for s in saved {
             let Some(session) = session_for(&s.account) else { continue };
-            self.add(session, s.direction, s.bucket, s.key, s.local, s.total, s.set_mtime, false, s.resume, s.paused);
+            let new = NewTransfer { set_mtime: s.set_mtime, ..NewTransfer::new(s.direction, s.bucket, s.key, s.local, s.total) };
+            self.add(session, new, s.resume, s.paused);
             n += 1;
         }
         self.save();
         n
     }
 
-    pub fn enqueue(
-        self: &Arc<Self>,
-        session: Arc<Session>,
-        direction: Direction,
-        bucket: String,
-        key: String,
-        local: PathBuf,
-        size_hint: u64,
-        set_mtime: Option<SystemTime>,
-        open_after: bool,
-    ) {
-        self.add(session, direction, bucket, key, local, size_hint, set_mtime, open_after, Resume::default(), false);
+    pub fn enqueue(self: &Arc<Self>, session: Arc<Session>, new: NewTransfer) {
+        self.add(session, new, Resume::default(), false);
         self.save();
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn add(
-        self: &Arc<Self>,
-        session: Arc<Session>,
-        direction: Direction,
-        bucket: String,
-        key: String,
-        local: PathBuf,
-        size_hint: u64,
-        set_mtime: Option<SystemTime>,
-        open_after: bool,
-        resume: Resume,
-        paused: bool,
-    ) -> Arc<Transfer> {
+    fn add(self: &Arc<Self>, session: Arc<Session>, new: NewTransfer, resume: Resume, paused: bool) -> Arc<Transfer> {
+        let NewTransfer { direction, bucket, key, local, size_hint, set_mtime, open_after } = new;
         let t = Arc::new(Transfer {
             direction,
             bucket,

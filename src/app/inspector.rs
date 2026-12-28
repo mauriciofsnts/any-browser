@@ -238,7 +238,7 @@ impl App {
                     row("Tamanho", format!("{} ({} bytes)", fmt_size(props.size), group_digits(props.size)));
                     row(
                         "Modificado",
-                        props.modified.map(|m| fmt_date(m)).unwrap_or_else(|| "--".into()),
+                        props.modified.map(fmt_date).unwrap_or_else(|| "--".into()),
                     );
                     if !props.content_type.is_empty() {
                         row("Tipo", props.content_type.clone());

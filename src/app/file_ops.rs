@@ -5,7 +5,7 @@ use super::state::{Clip, Confirm, ConfirmAction, Input, InputAction, Rename, Und
 use super::{App, Msg};
 use crate::core::local_files;
 use crate::core::s3::Entry;
-use crate::core::transfer::Direction;
+use crate::core::transfer::{Direction, NewTransfer};
 use crate::core::trash;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -34,28 +34,13 @@ impl App {
                     for (file, rel, size, _) in local_files::walk_local(&path) {
                         manager.enqueue(
                             session.clone(),
-                            Direction::Upload,
-                            bucket.clone(),
-                            format!("{prefix}{name}/{rel}"),
-                            file,
-                            size,
-                            None,
-                            false,
+                            NewTransfer::new(Direction::Upload, bucket.clone(), format!("{prefix}{name}/{rel}"), file, size),
                         );
                         n += 1;
                     }
                 } else if path.is_file() {
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    manager.enqueue(
-                        session.clone(),
-                        Direction::Upload,
-                        bucket.clone(),
-                        format!("{prefix}{name}"),
-                        path,
-                        size,
-                        None,
-                        false,
-                    );
+                    manager.enqueue(session.clone(), NewTransfer::new(Direction::Upload, bucket.clone(), format!("{prefix}{name}"), path, size));
                     n += 1;
                 }
             }
@@ -105,13 +90,7 @@ impl App {
         };
         self.transfers.enqueue(
             session,
-            Direction::Download,
-            bucket,
-            entry.key.clone(),
-            path,
-            entry.size,
-            None,
-            true,
+            NewTransfer { open_after: true, ..NewTransfer::new(Direction::Download, bucket, entry.key.clone(), path, entry.size) },
         );
         self.toast_info(format!("Abrindo \"{}\"…", entry.name));
     }
@@ -143,16 +122,7 @@ impl App {
                 .set_file_name(&item.name)
                 .save_file()
             {
-                self.transfers.enqueue(
-                    session,
-                    Direction::Download,
-                    bucket,
-                    item.key.clone(),
-                    path,
-                    item.size,
-                    None,
-                    false,
-                );
+                self.transfers.enqueue(session, NewTransfer::new(Direction::Download, bucket, item.key.clone(), path, item.size));
                 self.toast_info(format!("Baixando \"{}\"", item.name));
             }
             return;
@@ -172,30 +142,12 @@ impl App {
                         }
                         let rel = &o.key[item.key.len()..];
                         if let Some(local) = local_files::safe_local_path(&root, rel) {
-                            manager.enqueue(
-                                session.clone(),
-                                Direction::Download,
-                                bucket.clone(),
-                                o.key.clone(),
-                                local,
-                                o.size,
-                                None,
-                                false,
-                            );
+                            manager.enqueue(session.clone(), NewTransfer::new(Direction::Download, bucket.clone(), o.key.clone(), local, o.size));
                             n += 1;
                         }
                     }
                 } else if let Some(local) = local_files::safe_local_path(&dir, &item.name) {
-                    manager.enqueue(
-                        session.clone(),
-                        Direction::Download,
-                        bucket.clone(),
-                        item.key.clone(),
-                        local,
-                        item.size,
-                        None,
-                        false,
-                    );
+                    manager.enqueue(session.clone(), NewTransfer::new(Direction::Download, bucket.clone(), item.key.clone(), local, item.size));
                     n += 1;
                 }
             }

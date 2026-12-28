@@ -81,7 +81,7 @@ impl Session {
                 break;
             }
         }
-        out.sort_by(|a, b| b.modified.cmp(&a.modified));
+        out.sort_by_key(|v| std::cmp::Reverse(v.modified));
         Ok(out)
     }
 

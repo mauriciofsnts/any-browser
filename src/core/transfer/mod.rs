@@ -79,6 +79,26 @@ pub struct Saved {
     pub resume: Resume,
 }
 
+/// What to transfer, as given to `Manager::enqueue`.
+pub struct NewTransfer {
+    pub direction: Direction,
+    pub bucket: String,
+    pub key: String,
+    pub local: PathBuf,
+    /// Shown until the real size is known; 0 if unknown.
+    pub size_hint: u64,
+    /// See `Transfer::set_mtime`.
+    pub set_mtime: Option<SystemTime>,
+    /// See `Transfer::open_after`.
+    pub open_after: bool,
+}
+
+impl NewTransfer {
+    pub fn new(direction: Direction, bucket: String, key: String, local: PathBuf, size_hint: u64) -> Self {
+        NewTransfer { direction, bucket, key, local, size_hint, set_mtime: None, open_after: false }
+    }
+}
+
 pub struct Transfer {
     pub direction: Direction,
     pub bucket: String,

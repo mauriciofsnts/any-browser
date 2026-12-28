@@ -2,7 +2,7 @@
 
 use super::state::{SearchScope, SortColumn, ViewMode};
 use super::{App, Msg};
-use crate::core::s3::{Entry, Pages};
+use crate::core::s3::{Entry, Pages, Search};
 use crate::core::trash;
 use crate::ui::file_kind;
 use eframe::egui;
@@ -210,13 +210,13 @@ impl App {
                 SearchScope::Bucket => String::new(),
                 _ => self.prefix.clone(),
             };
-            let query = self.searched.clone();
-            let seen = match pages.from {
+            let seen_dirs = match pages.from {
                 Some(_) => self.entries.iter().filter(|e| e.is_dir).map(|e| e.key.clone()).collect(),
                 None => HashSet::new(),
             };
+            let search = Search { seen_dirs, ..Search::new(&self.searched, SEARCH_LIMIT) };
             self.spawn(async move {
-                let result = session.search(&bucket, &base, &query, SEARCH_LIMIT, pages, seen, send).await;
+                let result = session.search(&bucket, &base, search, pages, send).await;
                 Msg::ListDone { generation, result }
             })
         } else {
@@ -291,7 +291,7 @@ impl App {
             return;
         }
         self.view_dirty = false;
-        let cursor_key = self.cursor.and_then(|c| self.view.get(c)).map(|&i| self.entries.get(i).map(|e| e.key.clone())).flatten();
+        let cursor_key = self.cursor.and_then(|c| self.view.get(c)).and_then(|&i| self.entries.get(i)).map(|e| e.key.clone());
         let filter = self.filter.to_lowercase();
         let mut view: Vec<usize> = (0..self.entries.len())
             .filter(|&i| filter.is_empty() || self.entries[i].name.to_lowercase().contains(&filter))

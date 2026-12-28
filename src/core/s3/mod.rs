@@ -18,7 +18,7 @@ use aws_sdk_s3::config::{
 use aws_sdk_s3::primitives::DateTime as AwsDateTime;
 use chrono::{DateTime, Utc};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -135,6 +135,21 @@ impl Pages {
             (None, _) => true,
         };
         fetched >= self.max && (reached || fetched >= self.max.saturating_add(UNTIL_MAX))
+    }
+}
+
+/// What to look for in a search.
+pub struct Search {
+    pub query: String,
+    /// Stop after this many results.
+    pub limit: usize,
+    /// Folders already found, when continuing a search.
+    pub seen_dirs: HashSet<String>,
+}
+
+impl Search {
+    pub fn new(query: &str, limit: usize) -> Self {
+        Search { query: query.to_string(), limit, seen_dirs: HashSet::new() }
     }
 }
 

@@ -3,7 +3,7 @@
 use crate::app::state::{Confirm, ConfirmAction, SyncSheet};
 use crate::app::{App, Msg};
 use crate::core::sync::{self, ActionKind, SyncDirection};
-use crate::core::transfer::Direction;
+use crate::core::transfer::{Direction, NewTransfer};
 use crate::ui::format::fmt_size;
 use crate::ui::theme::{self, icon};
 use crate::ui::widgets;
@@ -69,19 +69,13 @@ impl App {
             match a.kind {
                 ActionKind::Upload => {
                     transfers += 1;
-                    self.transfers.enqueue(session.clone(), Direction::Upload, bucket.clone(), a.key, a.local, a.size, None, false)
+                    self.transfers.enqueue(session.clone(), NewTransfer::new(Direction::Upload, bucket.clone(), a.key, a.local, a.size))
                 }
                 ActionKind::Download => {
                     transfers += 1;
                     self.transfers.enqueue(
                         session.clone(),
-                        Direction::Download,
-                        bucket.clone(),
-                        a.key,
-                        a.local,
-                        a.size,
-                        a.remote_mtime,
-                        false,
+                        NewTransfer { set_mtime: a.remote_mtime, ..NewTransfer::new(Direction::Download, bucket.clone(), a.key, a.local, a.size) },
                     )
                 }
                 ActionKind::DeleteRemote => delete_remote.push(a.key),

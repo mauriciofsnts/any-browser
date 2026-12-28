@@ -1,6 +1,6 @@
 //! Listing and searching the keys of a bucket.
 
-use super::{Entry, ObjectInfo, Pages, S3Ctx, Session, to_chrono};
+use super::{Entry, ObjectInfo, Pages, S3Ctx, Search, Session, to_chrono};
 use anyhow::Result;
 
 impl Session {
@@ -103,19 +103,17 @@ impl Session {
     /// Searches every key under `prefix` for names containing `query`
     /// (case-insensitive). Folders match by name too, also those that exist
     /// only as part of longer keys. Results arrive page by page, with where
-    /// to continue; the search stops after `pages` or `limit` results.
-    /// `seen_dirs` has the folders already found, when continuing.
+    /// to continue; the search stops after `pages` or `search.limit` results.
     pub async fn search(
         &self,
         bucket: &str,
         prefix: &str,
-        query: &str,
-        limit: usize,
+        search: Search,
         pages: Pages,
-        mut seen_dirs: std::collections::HashSet<String>,
         mut page: impl FnMut(Vec<Entry>, Option<String>),
     ) -> Result<()> {
         let client = self.client(bucket).await;
+        let Search { query, limit, mut seen_dirs } = search;
         let query = query.to_lowercase();
         let mut found = 0usize;
         let mut fetched = 0;

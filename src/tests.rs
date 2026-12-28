@@ -7,9 +7,9 @@
 //! ```
 
 use crate::core::accounts::{Account, AccountKind};
-use crate::core::s3::{Pages, Session};
+use crate::core::s3::{Pages, Search, Session};
 use crate::core::sync::{self, ActionKind, SyncDirection};
-use crate::core::transfer::{Direction, Manager, Resume, Saved, Status};
+use crate::core::transfer::{Direction, Manager, NewTransfer, Resume, Saved, Status};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -87,7 +87,7 @@ async fn read_only_blocks_writes() {
 async fn read_only_holds_uploads() {
     let session = Session::new(offline_account(true));
     let m = Manager::new(tokio::runtime::Handle::current(), Arc::new(|_| {}), None);
-    m.enqueue(session, Direction::Upload, "b".into(), "k".into(), "/nonexistent".into(), 1, None, false);
+    m.enqueue(session, NewTransfer::new(Direction::Upload, "b".into(), "k".into(), "/nonexistent".into(), 1));
     let t = m.snapshot()[0].clone();
     let settle = || tokio::time::sleep(Duration::from_millis(200));
     settle().await;
@@ -135,7 +135,7 @@ async fn end_to_end() {
         ("data/big.bin", src.join("big.bin")),
         ("data/sub/nested.json", src.join("sub").join("nested.json")),
     ] {
-        manager.enqueue(session.clone(), Direction::Upload, bucket.clone(), rel.into(), local, 0, None, false);
+        manager.enqueue(session.clone(), NewTransfer::new(Direction::Upload, bucket.clone(), rel.into(), local, 0));
     }
     wait_all(&manager).await;
     assert_all_done(&manager);
@@ -197,8 +197,8 @@ async fn end_to_end() {
 
     // Download and compare bytes.
     let dl = work.join("dl");
-    manager.enqueue(session.clone(), Direction::Download, bucket.clone(), "data/big.bin".into(), dl.join("big.bin"), 0, None, false);
-    manager.enqueue(session.clone(), Direction::Download, bucket.clone(), "copy/renamed.txt".into(), dl.join("renamed.txt"), 0, None, false);
+    manager.enqueue(session.clone(), NewTransfer::new(Direction::Download, bucket.clone(), "data/big.bin".into(), dl.join("big.bin"), 0));
+    manager.enqueue(session.clone(), NewTransfer::new(Direction::Download, bucket.clone(), "copy/renamed.txt".into(), dl.join("renamed.txt"), 0));
     wait_all(&manager).await;
     assert_all_done(&manager);
     assert_eq!(std::fs::read(dl.join("big.bin")).unwrap(), big);
@@ -329,7 +329,7 @@ async fn resume_search_trash() {
     // Pause and resume.
     let dl2 = work.join("dl").join("again.bin");
     let manager = Manager::new(rt.clone(), Arc::new(|_| {}), None);
-    manager.enqueue(session.clone(), Direction::Download, bucket.clone(), key.clone(), dl2.clone(), 0, None, false);
+    manager.enqueue(session.clone(), NewTransfer::new(Direction::Download, bucket.clone(), key.clone(), dl2.clone(), 0));
     let t = manager.snapshot()[0].clone();
     manager.pause(&t);
     for _ in 0..100 {
@@ -351,7 +351,7 @@ async fn resume_search_trash() {
     let mut found = Vec::new();
     let mut next = None;
     session
-        .search(&bucket, "", "video", 100, Pages::first(9), Default::default(), |e, n| {
+        .search(&bucket, "", Search::new("video", 100), Pages::first(9), |e, n| {
             found.extend(e);
             next = n;
         })
@@ -362,7 +362,7 @@ async fn resume_search_trash() {
     keys.sort();
     assert_eq!(keys, vec!["docs/relatorios/Video final.txt", "media/video.bin"]);
     let mut found = Vec::new();
-    session.search(&bucket, "", "relat", 100, Pages::first(9), Default::default(), |e, _| found.extend(e)).await.unwrap();
+    session.search(&bucket, "", Search::new("relat", 100), Pages::first(9), |e, _| found.extend(e)).await.unwrap();
     assert_eq!(found.len(), 1);
     assert!(found[0].is_dir && found[0].key == "docs/relatorios/");
 
@@ -371,7 +371,7 @@ async fn resume_search_trash() {
     session.copy_tree(&bucket, "docs/", &bucket, &in_trash, true).await.unwrap();
     assert!(session.list_all(&bucket, "docs/").await.unwrap().is_empty());
     let mut found = Vec::new();
-    session.search(&bucket, "", "final", 100, Pages::first(9), Default::default(), |e, _| found.extend(e)).await.unwrap();
+    session.search(&bucket, "", Search::new("final", 100), Pages::first(9), |e, _| found.extend(e)).await.unwrap();
     assert!(found.is_empty(), "{found:?}");
     let mut folders = Vec::new();
     session.list_folder(&bucket, crate::core::trash::PREFIX, Pages::first(9), |e, _| folders.extend(e)).await.unwrap();
@@ -440,7 +440,7 @@ async fn paged_listing() {
     // A search stops at its page budget and continues from there.
     let (mut found, mut next) = (Vec::new(), None);
     session
-        .search(&bucket, "", "item-2499", 100, Pages::first(1), Default::default(), |e, n| {
+        .search(&bucket, "", Search::new("item-2499", 100), Pages::first(1), |e, n| {
             found.extend(e);
             next = n;
         })
@@ -448,7 +448,7 @@ async fn paged_listing() {
         .unwrap();
     assert!(found.is_empty() && next.is_some());
     let pages = Pages { from: next, ..Pages::first(9) };
-    session.search(&bucket, "", "item-2499", 100, pages, Default::default(), |e, _| found.extend(e)).await.unwrap();
+    session.search(&bucket, "", Search::new("item-2499", 100), pages, |e, _| found.extend(e)).await.unwrap();
     assert_eq!(found.len(), 1);
 
     assert!(session.exists(&bucket, "p/item-2000").await.unwrap());

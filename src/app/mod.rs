@@ -248,7 +248,7 @@ impl App {
             grid_scroll: (0.0, 0.0),
             thumbs: std::collections::HashMap::new(),
             thumb_limit: Arc::new(tokio::sync::Semaphore::new(THUMB_DOWNLOADS)),
-            show_thumbnails: !state.hide_thumbnails,
+            show_thumbnails: state.show_thumbnails,
             gallery: None,
             gallery_pending: None,
             tabs: vec![None],
@@ -287,6 +287,7 @@ impl App {
                 let show = env("ANYBROWSER_DEMO_SHOW").unwrap_or_default();
                 app.show_inspector = show.contains("info");
                 app.show_sidebar = true;
+                app.show_thumbnails = show.contains("thumbs");
                 app.demo = Some(Demo {
                     view: env("ANYBROWSER_DEMO_VIEW"),
                     search: env("ANYBROWSER_DEMO_SEARCH"),
@@ -340,7 +341,7 @@ impl App {
             disconnected: self.disconnected,
             hide_sidebar: !self.show_sidebar,
             show_inspector: self.show_inspector,
-            hide_thumbnails: !self.show_thumbnails,
+            show_thumbnails: self.show_thumbnails,
             view: self.view_mode as u8,
         };
         if let Ok(text) = serde_json::to_string(&state) {

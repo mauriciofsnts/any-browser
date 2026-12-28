@@ -35,9 +35,9 @@ dezenas de milhares de arquivos sem travar.
 
 **Navegação**
 - Abas, histórico (voltar e avançar) e barra de caminho
-- Três visualizações: lista, ícones com miniaturas das imagens e galeria
-- Miniaturas opcionais (menu "Mais ações"): desligadas, cada arquivo mostra o
-  ícone do seu tipo e nenhuma imagem é baixada para isso
+- Três visualizações: lista, ícones e galeria
+- Miniaturas das imagens, desligadas por padrão (menu "Mais ações"): para gerar
+  cada uma, o app baixa a imagem inteira. Sem elas, aparece o ícone do tipo
 - Visualização Rápida (Espaço) para imagens e textos, sem baixar o arquivo
 - Ordenação natural, seleção com Ctrl/Shift e ir para um item digitando o nome
 - Modo claro e escuro, seguindo o sistema
@@ -308,7 +308,7 @@ ANYBROWSER_SCREENSHOT=tela.png ./target/debug/any-browser
 
 | Variável | Valores |
 | --- | --- |
-| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `readonly`, `nothumbs`, `disconnected`, `trash` (este move a seleção para a Lixeira no servidor de teste) |
+| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `readonly`, `thumbs`, `disconnected`, `trash` (este move a seleção para a Lixeira no servidor de teste) |
 | `ANYBROWSER_DEMO_VIEW` | `icons`, `gallery` |
 | `ANYBROWSER_DEMO_SEARCH` | texto a buscar no bucket inteiro |
 | `ANYBROWSER_DEMO_PREFIX` | pasta a abrir dentro do bucket |
