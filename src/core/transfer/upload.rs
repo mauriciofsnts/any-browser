@@ -87,7 +87,7 @@ pub(super) async fn upload(me: &Manager, t: &Transfer) -> Result<()> {
                 .s3()?;
             let id = created
                 .upload_id()
-                .ok_or_else(|| anyhow!("o servidor não devolveu um upload_id"))?
+                .ok_or_else(|| anyhow!(tr!("the server did not return an upload_id", "o servidor não devolveu um upload_id")))?
                 .to_string();
             *t.resume.lock().unwrap() = Resume {
                 upload_id: Some(id.clone()),

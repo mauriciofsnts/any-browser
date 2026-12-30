@@ -2,6 +2,8 @@
 
 use eframe::egui;
 
+#[macro_use]
+mod i18n;
 mod app;
 mod core;
 mod ui;

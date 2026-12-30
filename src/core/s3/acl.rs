@@ -26,8 +26,8 @@ impl Session {
                     .map(|ge| {
                         if let Some(uri) = ge.uri() {
                             match uri.rsplit('/').next().unwrap_or(uri) {
-                                "AllUsers" => "Todos (público)".to_string(),
-                                "AuthenticatedUsers" => "Usuários autenticados da AWS".to_string(),
+                                "AllUsers" => tr!("Everyone (public)", "Todos (público)").to_string(),
+                                "AuthenticatedUsers" => tr!("Authenticated AWS users", "Usuários autenticados da AWS").to_string(),
                                 other => other.to_string(),
                             }
                         } else {
@@ -39,7 +39,9 @@ impl Session {
                         }
                     })
                     .unwrap_or_default();
+                let public = g.grantee().and_then(|ge| ge.uri()).is_some_and(|uri| uri.ends_with("/AllUsers"));
                 GrantInfo {
+                    public,
                     grantee,
                     permission: g
                         .permission()

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 ///
 /// ANYBROWSER_DEMO=endpoint,access_key,secret  ANYBROWSER_DEMO_BUCKET=…
 /// ANYBROWSER_DEMO_PREFIX=…  ANYBROWSER_DEMO_SELECT=name  ANYBROWSER_DEMO_SHOW=info|quicklook|accounts|confirm|share|transfers|menu
-/// ANYBROWSER_THEME=dark|light  ANYBROWSER_SCREENSHOT=out.png
+/// ANYBROWSER_LANG=en|pt  ANYBROWSER_THEME=dark|light  ANYBROWSER_SCREENSHOT=out.png
 pub(super) struct Demo {
     pub(super) view: Option<String>,
     pub(super) search: Option<String>,
@@ -70,7 +70,7 @@ impl App {
                     self.switch_tab(0);
                 }
                 if d.show.contains("undo") {
-                    self.toast_undo("2 itens movidos para a Lixeira");
+                    self.toast_undo(tr!("2 items moved to the Trash", "2 itens movidos para a Lixeira"));
                 }
                 if d.show.contains("trash") {
                     // Put the selection in the trash, then open it.
@@ -103,7 +103,7 @@ impl App {
                     self.open_sync_sheet();
                 }
                 if d.show.contains("toast") {
-                    self.toast_ok("3 itens copiados");
+                    self.toast_ok(tr!("3 items copied", "3 itens copiados"));
                 }
                 if d.show.contains("transfers") {
                     // Some long-running downloads to show progress.

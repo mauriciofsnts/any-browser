@@ -109,13 +109,13 @@ impl App {
                 0 => self.inspector_bucket(ui, &p),
                 1 if sel[0].is_dir => {
                     let e = &sel[0];
-                    inspector_header(ui, &p, egui_phosphor::fill::FOLDER, Some(p.folder), true, &e.name, "Pasta");
+                    inspector_header(ui, &p, egui_phosphor::fill::FOLDER, Some(p.folder), true, &e.name, tr!("Folder", "Pasta"));
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if widgets::secondary_button(ui, "Abrir").clicked() {
+                        if widgets::secondary_button(ui, tr!("Open", "Abrir")).clicked() {
                             self.navigate(e.key.clone());
                         }
-                        if widgets::secondary_button(ui, "Baixar…").clicked() {
+                        if widgets::secondary_button(ui, tr!("Download…", "Baixar…")).clicked() {
                             self.download_selected();
                         }
                     });
@@ -125,14 +125,14 @@ impl App {
                     let total: u64 = sel.iter().map(|e| e.size).sum();
                     let folders = sel.iter().filter(|e| e.is_dir).count();
                     let sub = if folders > 0 {
-                        format!("{} — {folders} pasta(s) não somadas", fmt_size(total))
+                        trf!("{} — {folders} folder(s) not counted", "{} — {folders} pasta(s) não somadas", fmt_size(total))
                     } else {
                         fmt_size(total)
                     };
-                    inspector_header(ui, &p, icon::FILES, None, false, &format!("{n} itens"), &sub);
+                    inspector_header(ui, &p, icon::FILES, None, false, &trf!("{n} items", "{n} itens"), &sub);
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if widgets::secondary_button(ui, "Baixar…").clicked() {
+                        if widgets::secondary_button(ui, tr!("Download…", "Baixar…")).clicked() {
                             self.download_selected();
                         }
                     });
@@ -145,21 +145,23 @@ impl App {
         let Some(bucket) = self.bucket.clone() else {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
-                ui.label(RichText::new("Nada selecionado").color(p.tertiary));
+                ui.label(RichText::new(tr!("Nothing selected", "Nada selecionado")).color(p.tertiary));
             });
             return;
         };
         inspector_header(ui, p, icon::HARD_DRIVES, Some(p.accent), false, &bucket, "Bucket");
         ui.add_space(14.0);
-        let files = self.entries.iter().filter(|e| !e.is_dir).count();
-        let folders = self.entries.len() - files;
-        let total: u64 = self.entries.iter().map(|e| e.size).sum();
+        let (files, folders, total, partial) = self.with_shown_list(|app| {
+            let files = app.entries.iter().filter(|e| !e.is_dir).count();
+            let total: u64 = app.entries.iter().map(|e| e.size).sum();
+            (files, app.entries.len() - files, total, app.next_page.is_some())
+        });
         info_grid(ui, p, "bucket_info", |row| {
-            row(if self.next_page.is_some() { "Carregados" } else { "Nesta pasta" }, format!("{files} arquivo(s), {folders} pasta(s)"));
-            row("Tamanho", fmt_size(total));
+            row(if partial { tr!("Loaded", "Carregados") } else { tr!("In this folder", "Nesta pasta") }, trf!("{files} file(s), {folders} folder(s)", "{files} arquivo(s), {folders} pasta(s)"));
+            row(tr!("Size", "Tamanho"), fmt_size(total));
             if let Some(a) = self.account.and_then(|i| self.accounts.get(i)) {
                 match a.kind {
-                    AccountKind::Aws => row("Serviço", "Amazon S3".into()),
+                    AccountKind::Aws => row(tr!("Service", "Serviço"), "Amazon S3".into()),
                     AccountKind::Compatible => row("Endpoint", a.endpoint.clone()),
                 }
             }
@@ -169,12 +171,12 @@ impl App {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new("Versionamento").color(p.text));
+                ui.label(RichText::new(tr!("Versioning", "Versionamento")).color(p.text));
                 let text = match self.versioning.as_deref() {
-                    Some("Enabled") => "Mantém versões anteriores dos arquivos.",
-                    Some("Suspended") => "Suspenso: novas versões não são guardadas.",
-                    Some(_) => "Desativado.",
-                    None => "Verificando…",
+                    Some("Enabled") => tr!("Keeps earlier versions of files.", "Mantém versões anteriores dos arquivos."),
+                    Some("Suspended") => tr!("Suspended: new versions are not kept.", "Suspenso: novas versões não são guardadas."),
+                    Some(_) => tr!("Off.", "Desativado."),
+                    None => tr!("Checking…", "Verificando…"),
                 };
                 ui.label(RichText::new(text).small().color(p.secondary));
             });
@@ -187,7 +189,7 @@ impl App {
             });
         });
         ui.add_space(14.0);
-        if widgets::secondary_button(ui, "Sincronizar pasta…").clicked() {
+        if widgets::secondary_button(ui, tr!("Sync folder…", "Sincronizar pasta…")).clicked() {
             self.open_sync_sheet();
         }
     }
@@ -198,13 +200,13 @@ impl App {
         inspector_header(ui, p, g, c, false, &e.name, &format!("{} — {}", file_kind::kind_label(&e.name, false), fmt_size(e.size)));
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            if widgets::secondary_button(ui, "Abrir").clicked() {
+            if widgets::secondary_button(ui, tr!("Open", "Abrir")).clicked() {
                 self.open_file(e);
             }
-            if widgets::secondary_button(ui, "Baixar…").clicked() {
+            if widgets::secondary_button(ui, tr!("Download…", "Baixar…")).clicked() {
                 self.download_selected();
             }
-            if ui.add(egui::Button::new(RichText::new(icon::LINK).font(theme::ic(15.0))).min_size(vec2(30.0, 26.0))).on_hover_text("Copiar link…").clicked() {
+            if ui.add(egui::Button::new(RichText::new(icon::LINK).font(theme::ic(15.0))).min_size(vec2(30.0, 26.0))).on_hover_text(tr!("Copy link…", "Copiar link…")).clicked() {
                 self.open_share(e);
             }
         });
@@ -214,10 +216,10 @@ impl App {
             ui,
             &mut tab,
             &[
-                (InfoTab::General, "Geral"),
-                (InfoTab::Metadata, "Metadados"),
-                (InfoTab::Access, "Acesso"),
-                (InfoTab::Versions, "Versões"),
+                (InfoTab::General, tr!("General", "Geral")),
+                (InfoTab::Metadata, tr!("Metadata", "Metadados")),
+                (InfoTab::Access, tr!("Access", "Acesso")),
+                (InfoTab::Versions, tr!("Versions", "Versões")),
             ],
         ) {
             self.inspector.tab = tab;
@@ -235,21 +237,21 @@ impl App {
                     return;
                 };
                 info_grid(ui, p, "general", |row| {
-                    row("Tamanho", format!("{} ({} bytes)", fmt_size(props.size), group_digits(props.size)));
+                    row(tr!("Size", "Tamanho"), format!("{} ({} bytes)", fmt_size(props.size), group_digits(props.size)));
                     row(
-                        "Modificado",
+                        tr!("Modified", "Modificado"),
                         props.modified.map(fmt_date).unwrap_or_else(|| "--".into()),
                     );
                     if !props.content_type.is_empty() {
-                        row("Tipo", props.content_type.clone());
+                        row(tr!("Kind", "Tipo"), props.content_type.clone());
                     }
-                    row("Classe", props.storage_class.clone());
+                    row(tr!("Class", "Classe"), props.storage_class.clone());
                     row("ETag", props.etag.clone());
                     if !props.version_id.is_empty() && props.version_id != "null" {
-                        row("Versão", props.version_id.clone());
+                        row(tr!("Version", "Versão"), props.version_id.clone());
                     }
-                    row("Criptografia", if props.encryption.is_empty() { "Nenhuma".into() } else { props.encryption.clone() });
-                    row("Caminho", e.key.clone());
+                    row(tr!("Encryption", "Criptografia"), if props.encryption.is_empty() { tr!("None", "Nenhuma").into() } else { props.encryption.clone() });
+                    row(tr!("Path", "Caminho"), e.key.clone());
                 });
             }
             InfoTab::Metadata => {
@@ -274,13 +276,13 @@ impl App {
                     ui.add_space(4.0);
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("Metadados personalizados").font(theme::semibold(12.0)).color(p.text));
+                ui.label(RichText::new(tr!("Custom metadata", "Metadados personalizados")).font(theme::semibold(12.0)).color(p.text));
                 let mut remove = None;
                 for (i, (k, v)) in ed.metadata.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        widgets::text_field(ui, k, "chave", (w - 40.0) * 0.4);
-                        widgets::text_field(ui, v, "valor", (w - 40.0) * 0.6);
-                        if widgets::tool_button(ui, icon::MINUS_CIRCLE, "Remover", true).clicked() {
+                        widgets::text_field(ui, k, tr!("key", "chave"), (w - 40.0) * 0.4);
+                        widgets::text_field(ui, v, tr!("value", "valor"), (w - 40.0) * 0.6);
+                        if widgets::tool_button(ui, icon::MINUS_CIRCLE, tr!("Remove", "Remover"), true).clicked() {
                             remove = Some(i);
                         }
                     });
@@ -288,16 +290,16 @@ impl App {
                 if let Some(i) = remove {
                     ed.metadata.remove(i);
                 }
-                if ui.add(egui::Button::new(RichText::new("+ Adicionar").color(p.accent)).frame(false)).clicked() {
+                if ui.add(egui::Button::new(RichText::new(tr!("+ Add", "+ Adicionar")).color(p.accent)).frame(false)).clicked() {
                     ed.metadata.push((String::new(), String::new()));
                 }
                 ui.add_space(10.0);
                 let changed = self.inspector.props.as_ref().is_some_and(|o| !same_meta(o, &self.inspector.edit));
                 ui.horizontal(|ui| {
-                    if widgets::primary_button(ui, "Salvar", changed).clicked() {
+                    if widgets::primary_button(ui, tr!("Save", "Salvar"), changed).clicked() {
                         save = true;
                     }
-                    if changed && widgets::secondary_button(ui, "Desfazer").clicked() {
+                    if changed && widgets::secondary_button(ui, tr!("Undo", "Desfazer")).clicked() {
                         if let Some(o) = self.inspector.props.clone() {
                             self.inspector.edit = o;
                         }
@@ -310,7 +312,7 @@ impl App {
                         let key = e.key.clone();
                         self.job(false, false, async move {
                             session.update_metadata(&bucket, &key, &edit).await?;
-                            Ok("Metadados salvos".into())
+                            Ok(tr!("Metadata saved", "Metadados salvos").into())
                         });
                     }
                 }
@@ -320,12 +322,12 @@ impl App {
                     ui.add(egui::Spinner::new().color(p.tertiary));
                     return;
                 };
-                let public = grants.iter().any(|g| g.grantee.starts_with("Todos"));
+                let public = grants.iter().any(|g| g.public);
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Acesso público").color(p.text));
+                        ui.label(RichText::new(tr!("Public access", "Acesso público")).color(p.text));
                         ui.label(
-                            RichText::new(if public { "Qualquer pessoa pode ler este arquivo." } else { "Somente quem tem permissão." })
+                            RichText::new(if public { tr!("Anyone can read this file.", "Qualquer pessoa pode ler este arquivo.") } else { tr!("Only those with permission.", "Somente quem tem permissão.") })
                                 .small()
                                 .color(p.secondary),
                         );
@@ -338,7 +340,7 @@ impl App {
                     });
                 });
                 ui.add_space(12.0);
-                ui.label(RichText::new(format!("Dono: {owner}")).small().color(p.secondary));
+                ui.label(RichText::new(trf!("Owner: {owner}", "Dono: {owner}")).small().color(p.secondary));
                 ui.add_space(6.0);
                 for g in &grants {
                     ui.horizontal(|ui| {
@@ -351,7 +353,7 @@ impl App {
                 }
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Buckets com \"Object Ownership\" definido como \"Bucket owner enforced\" não usam ACLs.")
+                    RichText::new(tr!("Buckets with \"Object Ownership\" set to \"Bucket owner enforced\" do not use ACLs.", "Buckets com \"Object Ownership\" definido como \"Bucket owner enforced\" não usam ACLs."))
                         .small()
                         .color(p.tertiary),
                 );
@@ -362,9 +364,9 @@ impl App {
                     return;
                 };
                 if versions.len() <= 1 && self.versioning.as_deref() != Some("Enabled") {
-                    ui.label(RichText::new("O versionamento está desativado neste bucket.").color(p.secondary));
+                    ui.label(RichText::new(tr!("Versioning is off in this bucket.", "O versionamento está desativado neste bucket.")).color(p.secondary));
                     ui.add_space(6.0);
-                    if !ro && ui.link("Ativar versionamento").clicked() {
+                    if !ro && ui.link(tr!("Turn on versioning", "Ativar versionamento")).clicked() {
                         self.set_versioning(true);
                     }
                     return;
@@ -379,26 +381,26 @@ impl App {
                         ui.painter().circle_filled(r.center(), 3.5, dot);
                         ui.vertical(|ui| {
                             let when = v.modified.map(fmt_date).unwrap_or_default();
-                            let title = if v.is_latest { format!("{when} (atual)") } else { when };
+                            let title = if v.is_latest { trf!("{when} (current)", "{when} (atual)") } else { when };
                             ui.label(RichText::new(title).color(p.text));
-                            let sub = if v.is_delete_marker { "Marcado como apagado".to_string() } else { fmt_size(v.size) };
+                            let sub = if v.is_delete_marker { tr!("Marked as deleted", "Marcado como apagado").to_string() } else { fmt_size(v.size) };
                             ui.label(RichText::new(sub).small().color(p.secondary));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let more = widgets::tool_button(ui, icon::DOTS_THREE, "", !(ro && v.is_delete_marker));
                             egui::Popup::menu(&more).show(|ui| {
                                 ui.set_min_width(180.0);
-                                if !v.is_delete_marker && menu_item(ui, "Baixar esta versão…", None) {
+                                if !v.is_delete_marker && menu_item(ui, tr!("Download this version…", "Baixar esta versão…"), None) {
                                     download = Some(v.version_id.clone());
                                 }
                                 if ro {
                                     return;
                                 }
-                                if !v.is_latest && !v.is_delete_marker && menu_item(ui, "Restaurar como atual", None) {
+                                if !v.is_latest && !v.is_delete_marker && menu_item(ui, tr!("Restore as current", "Restaurar como atual"), None) {
                                     restore = Some(v.version_id.clone());
                                 }
                                 ui.separator();
-                                if ui.add(egui::Button::new(RichText::new("Apagar versão…").color(p.danger)).frame(false)).clicked() {
+                                if ui.add(egui::Button::new(RichText::new(tr!("Delete version…", "Apagar versão…")).color(p.danger)).frame(false)).clicked() {
                                     delete = Some(v.version_id.clone());
                                     ui.close();
                                 }
@@ -429,7 +431,7 @@ impl App {
             let _ = tx.send(Msg::Acl { key, result: acl });
             ctx.request_repaint();
             r?;
-            Ok(if public { "Arquivo público".into() } else { "Arquivo privado".into() })
+            Ok(if public { tr!("File is public", "Arquivo público").into() } else { tr!("File is private", "Arquivo privado").into() })
         });
     }
 
@@ -455,9 +457,9 @@ impl App {
             }
             r?;
             Ok(if enable {
-                "Versionamento ativado".into()
+                tr!("Versioning turned on", "Versionamento ativado").into()
             } else {
-                "Versionamento suspenso".into()
+                tr!("Versioning suspended", "Versionamento suspenso").into()
             })
         });
     }
@@ -468,11 +470,11 @@ impl App {
         };
         let key = e.key.clone();
         if let Some(vid) = download {
-            if let Some(path) = rfd::FileDialog::new().set_title("Salvar versão como").set_file_name(&e.name).save_file() {
+            if let Some(path) = rfd::FileDialog::new().set_title(tr!("Save version as", "Salvar versão como")).set_file_name(&e.name).save_file() {
                 let (s, b, k) = (session.clone(), bucket.clone(), key.clone());
                 self.job(false, false, async move {
                     s3::download_version_to(&s, &b, &k, &vid, &path).await?;
-                    Ok("Versão baixada".into())
+                    Ok(tr!("Version downloaded", "Versão baixada").into())
                 });
             }
         }
@@ -487,14 +489,14 @@ impl App {
                 let _ = tx.send(Msg::Versions { result: s.versions(&b, &k).await, key: k });
                 ctx.request_repaint();
                 r?;
-                Ok("Versão restaurada".into())
+                Ok(tr!("Version restored", "Versão restaurada").into())
             });
         }
         if let Some(vid) = delete {
             self.confirm = Some(Confirm {
-                title: "Apagar esta versão?".into(),
-                text: "A versão será apagada permanentemente. Esta ação não pode ser desfeita.".into(),
-                button: "Apagar".into(),
+                title: tr!("Delete this version?", "Apagar esta versão?").into(),
+                text: tr!("The version will be deleted permanently. This cannot be undone.", "A versão será apagada permanentemente. Esta ação não pode ser desfeita.").into(),
+                button: tr!("Delete", "Apagar").into(),
                 action: ConfirmAction::DeleteVersion { bucket, key, version: vid },
             });
         }
@@ -513,11 +515,11 @@ fn inspector_header(ui: &mut Ui, p: &Palette, glyph: &str, color: Option<Color32
 
 fn permission_label(p: &str) -> &str {
     match p {
-        "FULL_CONTROL" => "Controle total",
-        "READ" => "Leitura",
-        "WRITE" => "Gravação",
-        "READ_ACP" => "Ler permissões",
-        "WRITE_ACP" => "Alterar permissões",
+        "FULL_CONTROL" => tr!("Full control", "Controle total"),
+        "READ" => tr!("Read", "Leitura"),
+        "WRITE" => tr!("Write", "Gravação"),
+        "READ_ACP" => tr!("Read permissions", "Ler permissões"),
+        "WRITE_ACP" => tr!("Change permissions", "Alterar permissões"),
         other => other,
     }
 }

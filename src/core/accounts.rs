@@ -49,7 +49,7 @@ impl Account {
     pub fn new_blank() -> Self {
         Account {
             id: format!("{:x}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)),
-            name: "Nova conta".into(),
+            name: tr!("New account", "Nova conta").into(),
             region: "us-east-1".into(),
             read_only: read_only_by_default(),
             ..Default::default()
@@ -109,8 +109,8 @@ pub fn load() -> Result<Vec<Account>> {
         return Ok(Vec::new());
     }
     let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("lendo {}", path.display()))?;
-    let file: AccountsFile = serde_json::from_str(&text).context("accounts.json inválido")?;
+        .with_context(|| trf!("reading {}", "lendo {}", path.display()))?;
+    let file: AccountsFile = serde_json::from_str(&text).context(tr!("invalid accounts.json", "accounts.json inválido"))?;
     let mut accounts = file.accounts;
     for a in &mut accounts {
         a.load_secret();

@@ -24,7 +24,7 @@ pub fn confirm(ctx: &egui::Context, title: &str, text: &str, button: &str) -> Op
         ui.add_space(16.0);
         sheet_footer(ui, |ui| {
             yes = destructive_button(ui, button).clicked();
-            no = secondary_button(ui, "Cancelar").clicked();
+            no = secondary_button(ui, tr!("Cancel", "Cancelar")).clicked();
         });
     });
     // The keys are consumed so they do not also act on the list behind.
@@ -64,7 +64,7 @@ pub fn prompt(
         ui.add_space(14.0);
         sheet_footer(ui, |ui| {
             done |= primary_button(ui, button, !value.trim().is_empty()).clicked();
-            cancel = secondary_button(ui, "Cancelar").clicked();
+            cancel = secondary_button(ui, tr!("Cancel", "Cancelar")).clicked();
         });
     });
     if done && !value.trim().is_empty() {

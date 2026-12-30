@@ -61,6 +61,38 @@ fn offline_account(read_only: bool) -> Account {
 }
 
 #[tokio::test]
+async fn readable_errors() {
+    let session = Session::new(offline_account(true));
+    let error = session.list_buckets().await.unwrap_err().to_string();
+    assert!(error.contains("refused"), "{error}");
+    assert!(!error.contains('{'), "debug output in: {error}");
+}
+
+/// Resuming a download tells a changed object by the status, which may come
+/// without a body to explain it.
+#[tokio::test]
+async fn errors_say_what_the_service_answered() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let xml = "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
+    for (status, body, expected) in [
+        ("412 Precondition Failed", "", "HTTP 412"),
+        ("403 Forbidden", xml, "Access Denied (AccessDenied)"),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await.unwrap();
+            let answer = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let session = Session::new(Account { endpoint, ..offline_account(true) });
+        let error = session.get_bytes("b", "k", 10).await.unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn read_only_blocks_writes() {
     let s = Session::new(offline_account(true));
     let keys = ["k".to_string()];
@@ -79,7 +111,7 @@ async fn read_only_blocks_writes() {
     ];
     for (i, e) in errors.iter().enumerate() {
         let e = e.as_ref().map(|e| e.to_string()).unwrap_or_default();
-        assert!(e.contains("somente leitura"), "write {i}: {e}");
+        assert!(e.contains("read-only"), "write {i}: {e}");
     }
 }
 

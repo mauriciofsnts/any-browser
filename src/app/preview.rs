@@ -64,7 +64,7 @@ impl App {
         let max = match kind {
             PreviewKind::Image if entry.size <= PREVIEW_IMAGE_MAX => Some(entry.size.max(1)),
             PreviewKind::Image => {
-                q.content = PreviewContent::None("Imagem grande demais para pré-visualizar.".into());
+                q.content = PreviewContent::None(tr!("This image is too large to preview.", "Imagem grande demais para pré-visualizar.").into());
                 None
             }
             PreviewKind::Text => Some(PREVIEW_TEXT_MAX),
@@ -110,17 +110,17 @@ impl App {
                 // Title bar.
                 egui::Frame::NONE.inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if widgets::tool_button(ui, icon::X, "Fechar (Espaço)", true).clicked() {
+                        if widgets::tool_button(ui, icon::X, tr!("Close (Space)", "Fechar (Espaço)"), true).clicked() {
                             close = true;
                         }
                         ui.add_space(6.0);
                         ui.add(egui::Label::new(RichText::new(&q.name).font(theme::semibold(13.0)).color(p.text)).truncate());
                         ui.label(RichText::new(fmt_size(q.size)).small().color(p.secondary));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Abrir").clicked() {
+                            if ui.button(tr!("Open", "Abrir")).clicked() {
                                 open_it = true;
                             }
-                            if widgets::tool_button(ui, icon::TRAY_ARROW_DOWN, "Baixar…", true).clicked() {
+                            if widgets::tool_button(ui, icon::TRAY_ARROW_DOWN, tr!("Download…", "Baixar…"), true).clicked() {
                                 download = true;
                             }
                         });
@@ -144,7 +144,7 @@ impl App {
                             ui.add(egui::Label::new(RichText::new(text.as_str()).monospace().size(12.0).color(p.text)).extend());
                             if *truncated {
                                 ui.add_space(8.0);
-                                ui.label(RichText::new("… pré-visualização limitada aos primeiros 256 KB").small().color(p.tertiary));
+                                ui.label(RichText::new(tr!("… preview limited to the first 256 KB", "… pré-visualização limitada aos primeiros 256 KB")).small().color(p.tertiary));
                             }
                         });
                     }

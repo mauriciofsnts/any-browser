@@ -11,7 +11,7 @@ impl Session {
         let v = client.get_bucket_versioning().bucket(bucket).send().await.s3()?;
         Ok(v.status()
             .map(|s| s.as_str().to_string())
-            .unwrap_or_else(|| "Desativado".into()))
+            .unwrap_or_else(|| "Disabled".into()))
     }
 
     pub async fn set_versioning(&self, bucket: &str, enabled: bool) -> Result<()> {

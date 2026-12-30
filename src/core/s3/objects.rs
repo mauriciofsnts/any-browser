@@ -43,13 +43,11 @@ impl Session {
             let objects = chunk
                 .iter()
                 .map(|k| ObjectIdentifier::builder().key(k).build())
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .s3()?;
+                .collect::<std::result::Result<Vec<_>, _>>()?;
             let delete = Delete::builder()
                 .set_objects(Some(objects))
                 .quiet(true)
-                .build()
-                .s3()?;
+                .build()?;
             let resp = client
                 .delete_objects()
                 .bucket(bucket)
@@ -58,11 +56,11 @@ impl Session {
                 .await
                 .s3()?;
             if let Some(e) = resp.errors().first() {
-                return Err(anyhow!(
-                    "não foi possível apagar {}: {}",
+                return Err(anyhow!(trf!(
+                    "could not delete {}: {}", "não foi possível apagar {}: {}",
                     e.key().unwrap_or_default(),
                     e.message().unwrap_or_default()
-                ));
+                )));
             }
         }
         Ok(all.len())
@@ -105,7 +103,7 @@ impl Session {
         }
         let pairs: Vec<(String, String)> = if src.ends_with('/') {
             if dst_bucket == src_bucket && dst.starts_with(src) {
-                return Err(anyhow!("não dá para copiar uma pasta para dentro dela mesma"));
+                return Err(anyhow!(tr!("a folder cannot be copied into itself", "não dá para copiar uma pasta para dentro dela mesma")));
             }
             self.list_all(src_bucket, src)
                 .await?
@@ -194,7 +192,7 @@ impl Session {
             .get_object()
             .bucket(bucket)
             .key(key)
-            .presigned(PresigningConfig::expires_in(expires).s3()?)
+            .presigned(PresigningConfig::expires_in(expires)?)
             .await
             .s3()?;
         Ok(req.uri().to_string())

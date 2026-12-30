@@ -40,6 +40,10 @@ impl App {
         self.reveal_key = None;
         self.buckets_loading = false;
         self.replace_on_page = false;
+        self.outgoing = None;
+        self.visited.clear();
+        self.awaiting_list = false;
+        self.list_error = None;
         self.refresh_pending = None;
         self.search_due = None;
         self.searched.clear();
@@ -81,9 +85,9 @@ impl App {
         self.disconnected = true;
         self.save_ui_state();
         self.toast_info(match paused {
-            0 => "Conta desconectada".to_string(),
-            1 => "Conta desconectada. 1 transferência foi pausada.".to_string(),
-            n => format!("Conta desconectada. {n} transferências foram pausadas."),
+            0 => tr!("Account disconnected", "Conta desconectada").to_string(),
+            1 => tr!("Account disconnected. 1 transfer was paused.", "Conta desconectada. 1 transferência foi pausada.").to_string(),
+            n => trf!("Account disconnected. {n} transfers were paused.", "Conta desconectada. {n} transferências foram pausadas."),
         });
     }
 
@@ -116,7 +120,7 @@ impl App {
         let before = plain(&self.accounts);
         accounts::save(&mut self.accounts)?;
         if plain(&self.accounts) > before {
-            self.toast_error("Cofre de senhas indisponível: a secret key foi salva no arquivo de configuração.");
+            self.toast_error(tr!("Password vault unavailable: the secret key was saved in the settings file.", "Cofre de senhas indisponível: a secret key foi salva no arquivo de configuração."));
         }
         Ok(())
     }
@@ -124,9 +128,9 @@ impl App {
     pub(super) fn ask_remove_account(&mut self, index: usize) {
         let Some(a) = self.accounts.get(index) else { return };
         self.confirm = Some(Confirm {
-            title: format!("Remover a conta \"{}\"?", a.name),
-            text: "A conta e a secret key salva saem do Any Browser, e as transferências dela são canceladas. Os buckets e arquivos no S3 não são alterados.".into(),
-            button: "Remover".into(),
+            title: trf!("Remove the account \"{}\"?", "Remover a conta \"{}\"?", a.name),
+            text: tr!("The account and its saved secret key are removed from Any Browser, and its transfers are cancelled. Buckets and files in S3 are not changed.", "A conta e a secret key salva saem do Any Browser, e as transferências dela são canceladas. Os buckets e arquivos no S3 não são alterados.").into(),
+            button: tr!("Remove", "Remover").into(),
             action: ConfirmAction::RemoveAccount(a.id.clone()),
         });
     }
@@ -136,11 +140,11 @@ impl App {
         self.accounts.retain(|a| a.id != id);
         if let Err(e) = self.save_accounts() {
             self.accounts = old;
-            self.toast_error(format!("Não foi possível remover a conta: {e:#}"));
+            self.toast_error(trf!("Could not remove the account: {e:#}", "Não foi possível remover a conta: {e:#}"));
             return;
         }
         self.accounts_changed(old, None);
-        self.toast_ok("Conta removida do Any Browser");
+        self.toast_ok(tr!("Account removed from Any Browser", "Conta removida do Any Browser"));
     }
 
     /// Follows up on a new account list: forgets removed accounts and connects
@@ -182,7 +186,7 @@ impl App {
     pub(super) fn deny_write(&mut self) -> bool {
         let deny = self.read_only();
         if deny {
-            self.toast_info("Somente leitura. Habilite a edição no menu da conta.");
+            self.toast_info(tr!("Read-only. Turn on editing in the account menu.", "Somente leitura. Habilite a edição no menu da conta."));
         }
         deny
     }
@@ -201,9 +205,9 @@ impl App {
     pub(super) fn ask_enable_editing(&mut self) {
         let Some(a) = self.account.and_then(|i| self.accounts.get(i)) else { return };
         self.confirm = Some(Confirm {
-            title: format!("Habilitar edição em \"{}\"?", a.name),
-            text: "Você poderá enviar, criar, renomear, mover e apagar direto no S3. O que for apagado para sempre ou substituído não tem volta: o Any Browser não consegue recuperar.".into(),
-            button: "Habilitar edição".into(),
+            title: trf!("Turn on editing in \"{}\"?", "Habilitar edição em \"{}\"?", a.name),
+            text: tr!("You will be able to upload, create, rename, move and delete directly in S3. Anything deleted forever or replaced is gone: Any Browser cannot recover it.", "Você poderá enviar, criar, renomear, mover e apagar direto no S3. O que for apagado para sempre ou substituído não tem volta: o Any Browser não consegue recuperar.").into(),
+            button: tr!("Turn on editing", "Habilitar edição").into(),
             action: ConfirmAction::EnableEditing(a.id.clone()),
         });
     }
@@ -213,7 +217,7 @@ impl App {
         let before = std::mem::replace(&mut self.accounts[i].read_only, on);
         if let Err(e) = self.save_accounts() {
             self.accounts[i].read_only = before;
-            self.toast_error(format!("Não foi possível salvar: {e:#}"));
+            self.toast_error(trf!("Could not save: {e:#}", "Não foi possível salvar: {e:#}"));
             return;
         }
         self.transfers.set_read_only(id, on);
@@ -221,9 +225,9 @@ impl App {
             self.apply_read_only(on);
         }
         self.toast_info(if on {
-            "Somente leitura: dá para ver e baixar, sem alterar nada"
+            tr!("Read-only: you can view and download without changing anything", "Somente leitura: dá para ver e baixar, sem alterar nada")
         } else {
-            "Edição habilitada nesta conta"
+            tr!("Editing is on for this account", "Edição habilitada nesta conta")
         });
     }
 

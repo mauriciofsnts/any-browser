@@ -71,9 +71,9 @@ pub async fn plan(
         SyncDirection::LocalToRemote => {
             for (rel, (path, size, mtime)) in &local {
                 let reason = match remote.get(rel) {
-                    None => Some("novo"),
-                    Some((rsize, _)) if rsize != size => Some("tamanho diferente"),
-                    Some((_, Some(rmtime))) if newer(*mtime, *rmtime) => Some("mais recente"),
+                    None => Some(tr!("new", "novo")),
+                    Some((rsize, _)) if rsize != size => Some(tr!("different size", "tamanho diferente")),
+                    Some((_, Some(rmtime))) if newer(*mtime, *rmtime) => Some(tr!("newer", "mais recente")),
                     _ => None,
                 };
                 if let Some(reason) = reason {
@@ -97,7 +97,7 @@ pub async fn plan(
                             key: format!("{prefix}{rel}"),
                             local: PathBuf::new(),
                             size: *size,
-                            reason: "não existe no computador",
+                            reason: tr!("not on this computer", "não existe no computador"),
                             remote_mtime: None,
                         });
                     }
@@ -110,10 +110,10 @@ pub async fn plan(
                     continue; // key that would escape the folder
                 };
                 let reason = match local.get(rel) {
-                    None => Some("novo"),
-                    Some((_, lsize, _)) if lsize != size => Some("tamanho diferente"),
+                    None => Some(tr!("new", "novo")),
+                    Some((_, lsize, _)) if lsize != size => Some(tr!("different size", "tamanho diferente")),
                     Some((_, _, lmtime)) if rmtime.is_some_and(|r| newer(r, *lmtime)) => {
-                        Some("mais recente")
+                        Some(tr!("newer", "mais recente"))
                     }
                     _ => None,
                 };
@@ -138,7 +138,7 @@ pub async fn plan(
                             key: String::new(),
                             local: path.clone(),
                             size: *size,
-                            reason: "não existe no bucket",
+                            reason: tr!("not in the bucket", "não existe no bucket"),
                             remote_mtime: None,
                         });
                     }

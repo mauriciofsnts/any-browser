@@ -30,18 +30,18 @@ impl App {
         };
         let Some(s) = &mut self.sync else { return };
         if s.local.trim().is_empty() {
-            s.error = Some("Escolha uma pasta do computador.".into());
+            s.error = Some(tr!("Choose a folder on this computer.", "Escolha uma pasta do computador.").into());
             return;
         }
         let local = PathBuf::from(s.local.trim());
         if !local.is_dir() {
             if s.direction == SyncDirection::RemoteToLocal {
                 if let Err(e) = std::fs::create_dir_all(&local) {
-                    s.error = Some(format!("Não foi possível criar a pasta: {e}"));
+                    s.error = Some(trf!("Could not create the folder: {e}", "Não foi possível criar a pasta: {e}"));
                     return;
                 }
             } else {
-                s.error = Some("Essa pasta não existe.".into());
+                s.error = Some(tr!("This folder does not exist.", "Essa pasta não existe.").into());
                 return;
             }
         }
@@ -93,11 +93,11 @@ impl App {
                         n += 1;
                     }
                 }
-                Ok(format!("Sincronização: {n} item(ns) apagados"))
+                Ok(trf!("Sync: {n} item(s) deleted", "Sincronização: {n} item(ns) apagados"))
             });
         }
         if transfers > 0 {
-            self.toast_info(format!("Sincronizando {transfers} arquivo(s)"));
+            self.toast_info(trf!("Syncing {transfers} file(s)", "Sincronizando {transfers} arquivo(s)"));
         }
     }
 
@@ -110,28 +110,28 @@ impl App {
         let mut close = false;
         let remote = format!("{}/{}", self.bucket.as_deref().unwrap_or_default(), self.prefix);
         widgets::sheet(ctx, "sync", 560.0, |ui| {
-            ui.label(RichText::new("Sincronizar pasta").font(theme::bold(15.0)).color(p.text));
+            ui.label(RichText::new(tr!("Sync folder", "Sincronizar pasta")).font(theme::bold(15.0)).color(p.text));
             ui.add_space(12.0);
             let lw = 110.0;
-            widgets::form_row(ui, "Neste computador:", lw, |ui| {
-                widgets::text_field(ui, &mut s.local, "Escolha uma pasta", 320.0);
-                if ui.button("Escolher…").clicked() {
+            widgets::form_row(ui, tr!("On this computer:", "Neste computador:"), lw, |ui| {
+                widgets::text_field(ui, &mut s.local, tr!("Choose a folder", "Escolha uma pasta"), 320.0);
+                if ui.button(tr!("Choose…", "Escolher…")).clicked() {
                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                         s.local = d.display().to_string();
                         s.plan = None;
                     }
                 }
             });
-            widgets::form_row(ui, "No bucket:", lw, |ui| {
+            widgets::form_row(ui, tr!("In the bucket:", "No bucket:"), lw, |ui| {
                 ui.label(RichText::new(remote.as_str()).color(p.secondary));
             });
-            widgets::form_row(ui, "Direção:", lw, |ui| {
+            widgets::form_row(ui, tr!("Direction:", "Direção:"), lw, |ui| {
                 if ro {
-                    ui.label(RichText::new("Bucket → Computador (conta somente leitura)").color(p.secondary));
+                    ui.label(RichText::new(tr!("Bucket → Computer (read-only account)", "Bucket → Computador (conta somente leitura)")).color(p.secondary));
                     return;
                 }
                 let mut d = s.direction;
-                if widgets::segmented(ui, &mut d, &[(SyncDirection::LocalToRemote, "Computador → Bucket"), (SyncDirection::RemoteToLocal, "Bucket → Computador")]) {
+                if widgets::segmented(ui, &mut d, &[(SyncDirection::LocalToRemote, tr!("Computer → Bucket", "Computador → Bucket")), (SyncDirection::RemoteToLocal, tr!("Bucket → Computer", "Bucket → Computador"))]) {
                     s.direction = d;
                     s.plan = None;
                 }
@@ -140,7 +140,7 @@ impl App {
                 if widgets::switch(ui, &mut s.delete_extra).changed() {
                     s.plan = None;
                 }
-                ui.label("Apagar no destino o que não existe na origem");
+                ui.label(tr!("Delete from the destination what is not in the source", "Apagar no destino o que não existe na origem"));
             });
             ui.add_space(10.0);
             if let Some(e) = &s.error {
@@ -149,7 +149,7 @@ impl App {
             if s.planning {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
-                    ui.label(RichText::new("Comparando arquivos…").color(p.secondary));
+                    ui.label(RichText::new(tr!("Comparing files…", "Comparando arquivos…")).color(p.secondary));
                 });
             }
             if let Some(plan) = &s.plan {
@@ -158,11 +158,11 @@ impl App {
                 if plan.is_empty() {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(egui_phosphor::fill::CHECK_CIRCLE).font(theme::icon_fill(16.0)).color(p.success));
-                        ui.label("Tudo em dia. Nada para sincronizar.");
+                        ui.label(tr!("Up to date. Nothing to sync.", "Tudo em dia. Nada para sincronizar."));
                     });
                 } else {
                     let bytes: u64 = plan.iter().filter(|a| matches!(a.kind, ActionKind::Upload | ActionKind::Download)).map(|a| a.size).sum();
-                    ui.label(RichText::new(format!("{} alteração(ões) — {} para transferir", plan.len(), fmt_size(bytes))).color(p.text));
+                    ui.label(RichText::new(trf!("{} change(s) — {} to transfer", "{} alteração(ões) — {} para transferir", plan.len(), fmt_size(bytes))).color(p.text));
                     ui.add_space(4.0);
                     egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                         for a in plan.iter().take(2000) {
@@ -180,7 +180,7 @@ impl App {
                             });
                         }
                         if plan.len() > 2000 {
-                            ui.label(RichText::new(format!("… e mais {}", plan.len() - 2000)).color(p.secondary));
+                            ui.label(RichText::new(trf!("… and {} more", "… e mais {}", plan.len() - 2000)).color(p.secondary));
                         }
                     });
                 }
@@ -189,13 +189,13 @@ impl App {
             widgets::sheet_footer(ui, |ui| {
                 let ready = s.plan.as_ref().is_some_and(|p| !p.is_empty());
                 if ready {
-                    if widgets::primary_button(ui, "Sincronizar", true).clicked() {
+                    if widgets::primary_button(ui, tr!("Sync", "Sincronizar"), true).clicked() {
                         run = true;
                     }
-                } else if widgets::primary_button(ui, "Comparar", !s.planning && !s.local.trim().is_empty()).clicked() {
+                } else if widgets::primary_button(ui, tr!("Compare", "Comparar"), !s.planning && !s.local.trim().is_empty()).clicked() {
                     analyze = true;
                 }
-                if widgets::secondary_button(ui, "Cancelar").clicked() {
+                if widgets::secondary_button(ui, tr!("Cancel", "Cancelar")).clicked() {
                     close = true;
                 }
             });
@@ -210,9 +210,9 @@ impl App {
         if run {
             if deletes > 0 {
                 self.confirm = Some(Confirm {
-                    title: format!("Apagar {deletes} arquivo(s) no destino?"),
-                    text: "A sincronização vai apagar arquivos que não existem na origem. Esta ação não pode ser desfeita.".into(),
-                    button: "Sincronizar".into(),
+                    title: trf!("Delete {deletes} file(s) from the destination?", "Apagar {deletes} arquivo(s) no destino?"),
+                    text: tr!("The sync will delete files that are not in the source. This cannot be undone.", "A sincronização vai apagar arquivos que não existem na origem. Esta ação não pode ser desfeita.").into(),
+                    button: tr!("Sync", "Sincronizar").into(),
                     action: ConfirmAction::RunSync,
                 });
             } else {

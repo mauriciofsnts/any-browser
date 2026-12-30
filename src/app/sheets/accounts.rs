@@ -33,7 +33,7 @@ impl App {
         let mut cancel = false;
         let mut test = None;
         widgets::sheet(ctx, "accounts", 640.0, |ui| {
-            ui.label(RichText::new("Contas").font(theme::bold(17.0)).color(p.text));
+            ui.label(RichText::new(tr!("Accounts", "Contas")).font(theme::bold(17.0)).color(p.text));
             ui.add_space(12.0);
             ui.horizontal_top(|ui| {
                 // Source list with +/− below, like macOS settings.
@@ -53,7 +53,7 @@ impl App {
                                         AccountKind::Aws => icon::CLOUD,
                                         AccountKind::Compatible => icon::PLUGS,
                                     };
-                                    let name = if a.name.trim().is_empty() { "Sem nome" } else { a.name.as_str() };
+                                    let name = if a.name.trim().is_empty() { tr!("Unnamed", "Sem nome") } else { a.name.as_str() };
                                     if widgets::sidebar_item(ui, glyph, None, name, d.selected == i).clicked() {
                                         d.selected = i;
                                         d.test_result = None;
@@ -63,12 +63,12 @@ impl App {
                         });
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if widgets::tool_button(ui, icon::PLUS, "Adicionar conta", true).clicked() {
+                        if widgets::tool_button(ui, icon::PLUS, tr!("Add account", "Adicionar conta"), true).clicked() {
                             d.list.push(Account::new_blank());
                             d.selected = d.list.len() - 1;
                             d.test_result = None;
                         }
-                        if widgets::tool_button(ui, icon::MINUS, "Remover conta do Any Browser", !d.list.is_empty()).clicked() {
+                        if widgets::tool_button(ui, icon::MINUS, tr!("Remove account from Any Browser", "Remover conta do Any Browser"), !d.list.is_empty()).clicked() {
                             d.list.remove(d.selected);
                             d.selected = d.selected.min(d.list.len().saturating_sub(1));
                             d.test_result = None;
@@ -79,17 +79,17 @@ impl App {
                 ui.vertical(|ui| {
                     let Some(a) = d.list.get_mut(d.selected) else {
                         ui.add_space(100.0);
-                        ui.label(RichText::new("Clique em + para adicionar uma conta.").color(p.secondary));
+                        ui.label(RichText::new(tr!("Click + to add an account.", "Clique em + para adicionar uma conta.")).color(p.secondary));
                         return;
                     };
                     let lw = 96.0;
                     let fw = 300.0;
-                    widgets::form_row(ui, "Nome:", lw, |ui| {
-                        widgets::text_field(ui, &mut a.name, "Minha conta", fw);
+                    widgets::form_row(ui, tr!("Name:", "Nome:"), lw, |ui| {
+                        widgets::text_field(ui, &mut a.name, tr!("My account", "Minha conta"), fw);
                     });
-                    widgets::form_row(ui, "Serviço:", lw, |ui| {
+                    widgets::form_row(ui, tr!("Service:", "Serviço:"), lw, |ui| {
                         let mut k = a.kind;
-                        if widgets::segmented(ui, &mut k, &[(AccountKind::Aws, "Amazon S3"), (AccountKind::Compatible, "Compatível com S3")]) {
+                        if widgets::segmented(ui, &mut k, &[(AccountKind::Aws, "Amazon S3"), (AccountKind::Compatible, tr!("S3 compatible", "Compatível com S3"))]) {
                             a.kind = k;
                             if k == AccountKind::Compatible && a.endpoint.is_empty() {
                                 a.path_style = true;
@@ -98,10 +98,10 @@ impl App {
                     });
                     if a.kind == AccountKind::Compatible {
                         widgets::form_row(ui, "Endpoint:", lw, |ui| {
-                            widgets::text_field(ui, &mut a.endpoint, "https://s3.exemplo.com", fw);
+                            widgets::text_field(ui, &mut a.endpoint, tr!("https://s3.example.com", "https://s3.exemplo.com"), fw);
                         });
                     }
-                    widgets::form_row(ui, "Região:", lw, |ui| {
+                    widgets::form_row(ui, tr!("Region:", "Região:"), lw, |ui| {
                         widgets::text_field(ui, &mut a.region, "us-east-1", fw);
                     });
                     widgets::form_row(ui, "Access key:", lw, |ui| {
@@ -110,26 +110,26 @@ impl App {
                     widgets::form_row(ui, "Secret key:", lw, |ui| {
                         widgets::text_field_ext(ui, &mut a.secret, "", fw - 34.0, !d.show_secret);
                         let g = if d.show_secret { icon::EYE_SLASH } else { icon::EYE };
-                        if widgets::tool_button(ui, g, if d.show_secret { "Ocultar" } else { "Mostrar" }, true).clicked() {
+                        if widgets::tool_button(ui, g, if d.show_secret { tr!("Hide", "Ocultar") } else { tr!("Show", "Mostrar") }, true).clicked() {
                             d.show_secret = !d.show_secret;
                         }
                     });
                     if a.kind == AccountKind::Compatible {
                         widgets::form_row(ui, "", lw, |ui| {
-                            ui.checkbox(&mut a.path_style, "Endereço no estilo caminho (path-style)");
+                            ui.checkbox(&mut a.path_style, tr!("Path-style addresses", "Endereço no estilo caminho (path-style)"));
                         });
                     }
                     widgets::form_row(ui, "", lw, |ui| {
                         let text = if a.read_only {
-                            "Somente leitura. Para alterar arquivos, conecte e habilite a edição no menu da conta."
+                            tr!("Read-only. To change files, connect and turn on editing in the account menu.", "Somente leitura. Para alterar arquivos, conecte e habilite a edição no menu da conta.")
                         } else {
-                            "Edição habilitada. Dá para voltar para somente leitura no menu da conta."
+                            tr!("Editing is on. You can go back to read-only in the account menu.", "Edição habilitada. Dá para voltar para somente leitura no menu da conta.")
                         };
                         ui.add(egui::Label::new(RichText::new(text).small().color(p.secondary)).wrap());
                     });
                     ui.add_space(8.0);
                     widgets::form_row(ui, "", lw, |ui| {
-                        if ui.add_enabled(!d.testing, egui::Button::new("Testar conexão")).clicked() {
+                        if ui.add_enabled(!d.testing, egui::Button::new(tr!("Test connection", "Testar conexão"))).clicked() {
                             test = Some(a.clone());
                         }
                         if d.testing {
@@ -154,7 +154,7 @@ impl App {
                     ui.add_space(6.0);
                     widgets::form_row(ui, "", lw, |ui| {
                         ui.label(
-                            RichText::new("A secret key é guardada no cofre de senhas do sistema.")
+                            RichText::new(tr!("The secret key is kept in the system's password vault.", "A secret key é guardada no cofre de senhas do sistema."))
                                 .small()
                                 .color(p.tertiary),
                         );
@@ -163,10 +163,10 @@ impl App {
             });
             ui.add_space(14.0);
             widgets::sheet_footer(ui, |ui| {
-                if widgets::primary_button(ui, "Salvar", true).clicked() {
+                if widgets::primary_button(ui, tr!("Save", "Salvar"), true).clicked() {
                     save = true;
                 }
-                if widgets::secondary_button(ui, "Cancelar").clicked() {
+                if widgets::secondary_button(ui, tr!("Cancel", "Cancelar")).clicked() {
                     cancel = true;
                 }
             });
@@ -193,11 +193,11 @@ impl App {
                     self.accounts_sheet = None;
                     self.accounts_changed(old, Some(selected));
                     if plain {
-                        self.toast_error("Cofre de senhas indisponível: a secret key foi salva no arquivo de configuração.");
+                        self.toast_error(tr!("Password vault unavailable: the secret key was saved in the settings file.", "Cofre de senhas indisponível: a secret key foi salva no arquivo de configuração."));
                     }
                 }
                 Err(e) => {
-                    d.test_result = Some(Err(format!("Não foi possível salvar: {e:#}")));
+                    d.test_result = Some(Err(trf!("Could not save: {e:#}", "Não foi possível salvar: {e:#}")));
                 }
             }
         } else if cancel {

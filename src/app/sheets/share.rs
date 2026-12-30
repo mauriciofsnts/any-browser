@@ -48,14 +48,14 @@ impl App {
         let mut copy = None;
         let mut close = false;
         widgets::sheet(ctx, "share", 460.0, |ui| {
-            ui.label(RichText::new("Compartilhar link").font(theme::bold(15.0)).color(p.text));
+            ui.label(RichText::new(tr!("Share link", "Compartilhar link")).font(theme::bold(15.0)).color(p.text));
             ui.add_space(2.0);
             ui.add(egui::Label::new(RichText::new(s.key.rsplit('/').next().unwrap_or(&s.key)).color(p.secondary)).truncate());
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.label("Expira em:");
+                ui.label(tr!("Expires in:", "Expira em:"));
                 let mut h = s.hours;
-                if widgets::segmented(ui, &mut h, &[(1, "1 hora"), (24, "1 dia"), (72, "3 dias"), (168, "7 dias")]) {
+                if widgets::segmented(ui, &mut h, &[(1, tr!("1 hour", "1 hora")), (24, tr!("1 day", "1 dia")), (72, tr!("3 days", "3 dias")), (168, tr!("7 days", "7 dias"))]) {
                     s.hours = h;
                     regenerate = true;
                 }
@@ -78,13 +78,13 @@ impl App {
                     }
                 });
             ui.add_space(6.0);
-            ui.label(RichText::new("Qualquer pessoa com o link pode baixar o arquivo até ele expirar.").small().color(p.tertiary));
+            ui.label(RichText::new(tr!("Anyone with the link can download the file until it expires.", "Qualquer pessoa com o link pode baixar o arquivo até ele expirar.")).small().color(p.tertiary));
             ui.add_space(14.0);
             widgets::sheet_footer(ui, |ui| {
-                if widgets::primary_button(ui, "Copiar link", s.url.is_some()).clicked() {
+                if widgets::primary_button(ui, tr!("Copy link", "Copiar link"), s.url.is_some()).clicked() {
                     copy = s.url.clone();
                 }
-                if widgets::secondary_button(ui, "Fechar").clicked() {
+                if widgets::secondary_button(ui, tr!("Close", "Fechar")).clicked() {
                     close = true;
                 }
             });
@@ -95,7 +95,7 @@ impl App {
         if let Some(url) = copy {
             self.ctx.copy_text(url);
             self.share = None;
-            self.toast_ok("Link copiado");
+            self.toast_ok(tr!("Link copied", "Link copiado"));
             return;
         }
         if regenerate {

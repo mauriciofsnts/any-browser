@@ -1,154 +1,159 @@
 <div align="center">
 
-<img src="assets/icons/icon-256.png" width="128" height="128" alt="Ícone do Any Browser">
+**English** · [Português](README.pt-BR.md)
+
+<img src="assets/icons/icon-256.png" width="128" height="128" alt="Any Browser icon">
 
 # Any Browser
 
-**Cliente desktop rápido para Amazon S3 e serviços compatíveis.**
-Interface nativa inspirada no Finder, escrita 100% em Rust, para Linux, Windows e macOS.
+**A fast desktop client for Amazon S3 and compatible services.**
+A native interface inspired by Finder, written 100% in Rust, for Linux, Windows and macOS.
 
 ![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)
 ![egui](https://img.shields.io/badge/UI-egui%20%2B%20OpenGL-blue)
-![Plataformas](https://img.shields.io/badge/plataformas-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
-![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)
-![Status](https://img.shields.io/badge/status-em%20desenvolvimento-yellow)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
+![MIT license](https://img.shields.io/badge/license-MIT-green)
+![Status](https://img.shields.io/badge/status-in%20development-yellow)
 
-[Recursos](#recursos) ·
-[Capturas](#capturas) ·
-[Instalação](#instalação) ·
-[Atalhos](#atalhos) ·
-[Desenvolvimento](#desenvolvimento)
+[Features](#features) ·
+[Screenshots](#screenshots) ·
+[Installation](#installation) ·
+[Shortcuts](#shortcuts) ·
+[Development](#development)
 
-<img src="docs/screenshots/lista.png" alt="Any Browser mostrando uma pasta em lista com o painel de informações" width="860">
+<img src="docs/screenshots/lista.png" alt="Any Browser showing a folder as a list, with the info panel" width="860">
 
 </div>
 
-## Sobre
+## About
 
-O Any Browser é um gerenciador de arquivos para buckets S3: Amazon S3, MinIO,
-Cloudflare R2, Wasabi, Backblaze B2, DigitalOcean Spaces e qualquer serviço
-compatível. Não usa navegador embutido: a interface é desenhada direto na GPU
-com [egui](https://github.com/emilk/egui), abre em menos de um segundo e lista
-dezenas de milhares de arquivos sem travar.
+Any Browser is a file manager for S3 buckets: Amazon S3, MinIO, Cloudflare R2,
+Wasabi, Backblaze B2, DigitalOcean Spaces and any compatible service. There is
+no embedded browser: the interface is drawn directly on the GPU with
+[egui](https://github.com/emilk/egui), opens in less than a second and lists
+tens of thousands of files without stuttering.
 
-## Recursos
+## Features
 
-**Navegação**
-- Abas, histórico (voltar e avançar) e barra de caminho
-- Três visualizações: lista, ícones e galeria
-- Miniaturas das imagens, desligadas por padrão (menu "Mais ações"): para gerar
-  cada uma, o app baixa a imagem inteira. Sem elas, aparece o ícone do tipo
-- Visualização Rápida (Espaço) para imagens e textos, sem baixar o arquivo
-- Ordenação natural, seleção com Ctrl/Shift e ir para um item digitando o nome
-- Modo claro e escuro, seguindo o sistema
+**Browsing**
+- Tabs, history (back and forward) and a path bar
+- Three views: list, icons and gallery
+- Image thumbnails, off by default ("More actions" menu): to make each one, the
+  app downloads the whole image. Without them, the icon of the file type is shown
+- Quick Look (Space) for images and text, without saving the file
+- Natural sorting, selection with Ctrl/Shift, and jumping to an item by typing its name
+- Light and dark mode, following the system
+- Interface in English and Portuguese, in the system's language or the one chosen
+  in the account menu
+- Large folders load little by little as you scroll, to spend fewer requests;
+  "Load all" fetches the rest
 
-- Pastas grandes carregam aos poucos, conforme você rola, para gastar menos
-  requisições; "Carregar tudo" busca o resto
+**Search**
+- Instant filter in the open folder (over the items already loaded)
+- Search by name in the folder and its subfolders or in the whole bucket (files
+  and folders), pausing every 50 thousand objects to limit the cost
 
-**Busca**
-- Filtro instantâneo na pasta aberta (nos itens já carregados)
-- Busca pelo nome na pasta e subpastas ou no bucket inteiro (arquivos e pastas),
-  com uma pausa a cada 50 mil objetos para limitar o custo
+**Transfers**
+- Upload and download files and folders, also by dragging them into the window
+- A queue with 4 transfers in parallel, progress, speed and time left
+- Pause and resume; automatic retries after network failures
+- The queue survives restarts: uploads go on from the last part the server
+  confirmed, and downloads from the bytes already received
+- Files over 16 MB are sent in parts (multipart)
 
-**Transferências**
-- Envio e download de arquivos e pastas, também arrastando para a janela
-- Fila com 4 transferências em paralelo, progresso, velocidade e tempo restante
-- Pausar e retomar; nova tentativa automática depois de falhas de rede
-- A fila sobrevive a reinícios: o envio continua da última parte confirmada
-  pelo servidor e o download dos bytes já baixados
-- Arquivos acima de 16 MB vão em partes (multipart)
+**Organizing**
+- New folder, rename in place, copy, cut and paste (also between buckets)
+- Drag items to folders, tabs, buckets or the path bar
+- A Trash for each bucket, with "Put back" and "Empty"
+- Undo (`Ctrl+Z`) for deleting, moving, renaming, copying and creating folders
 
-**Organização**
-- Nova pasta, renomear no lugar, copiar, recortar e colar (também entre buckets)
-- Arrastar itens para pastas, abas, buckets ou a barra de caminho
-- Lixeira por bucket, com "Pôr de volta" e "Esvaziar"
-- Desfazer (`Ctrl+Z`) para apagar, mover, renomear, copiar e criar pasta
+**S3 features**
+- Temporary links (presigned URLs)
+- Metadata and headers (Content-Type, Cache-Control…)
+- Permissions (private or public ACL)
+- Versions: list, download, restore and delete; turn versioning on or suspend it
+- Folder sync in both directions, with a preview of what will change
 
-**Recursos do S3**
-- Links temporários (presigned URLs)
-- Metadados e cabeçalhos (Content-Type, Cache-Control…)
-- Permissões (ACL privado ou público)
-- Versões: listar, baixar, restaurar e apagar; ligar ou suspender o versionamento
-- Sincronização de pastas nos dois sentidos, com prévia do que vai mudar
+**Accounts**
+- Several accounts, on AWS or a compatible endpoint, with optional path-style
+- Disconnect, reconnect and remove accounts from the account menu, in the
+  sidebar. Removing only takes the account out of Any Browser: nothing changes in S3
+- Read-only by default: you can view, download and create links. Uploading,
+  creating, renaming, moving and deleting only work after you turn on editing,
+  account by account, in the account menu or with the padlock in the toolbar.
+  Accounts saved by earlier versions also start as read-only
+- The secret key is kept in the system's password vault (Secret Service on
+  Linux, Credential Manager on Windows, Keychain on macOS)
 
-**Contas**
-- Várias contas, AWS ou endpoint compatível, com path-style opcional
-- Desconectar, reconectar e remover contas pelo menu da conta, na barra lateral.
-  Remover tira a conta só do Any Browser: nada muda no S3
-- Somente leitura por padrão: dá para ver, baixar e gerar links. Enviar, criar,
-  renomear, mover e apagar só depois de habilitar a edição, conta por conta, no
-  menu da conta ou no cadeado da barra de ferramentas. Contas salvas por versões
-  anteriores também começam em somente leitura
-- A secret key fica no cofre de senhas do sistema (Secret Service no Linux,
-  Credential Manager no Windows, Keychain no macOS)
+## Screenshots
 
-## Capturas
+The screenshots show the interface in Portuguese.
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/icones.png" alt="Visualização em ícones com miniaturas"></td>
-    <td><img src="docs/screenshots/galeria.png" alt="Visualização em galeria no modo escuro"></td>
+    <td><img src="docs/screenshots/icones.png" alt="Icon view with thumbnails"></td>
+    <td><img src="docs/screenshots/galeria.png" alt="Gallery view in dark mode"></td>
   </tr>
   <tr>
-    <td align="center">Ícones com miniaturas</td>
-    <td align="center">Galeria (modo escuro)</td>
+    <td align="center">Icons with thumbnails</td>
+    <td align="center">Gallery (dark mode)</td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/busca.png" alt="Busca no bucket inteiro"></td>
+    <td colspan="2"><img src="docs/screenshots/busca.png" alt="Searching the whole bucket"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center">Busca no bucket inteiro</td>
+    <td colspan="2" align="center">Searching the whole bucket</td>
   </tr>
 </table>
 
-## Instalação
+## Installation
 
-Baixe o pacote do seu sistema na
-[última versão](https://github.com/mauriciofsnts/any-browser/releases/latest):
+Download the package for your system from the
+[latest release](https://github.com/mauriciofsnts/any-browser/releases/latest):
 
-| Sistema | Pacote |
+| System | Package |
 | --- | --- |
 | Fedora, RHEL/AlmaLinux 9+ | `any-browser-linux-x86_64.rpm` |
 | Ubuntu 22.04+, Debian 12+ | `any-browser-linux-x86_64.deb` |
-| Outras distribuições (glibc 2.34+) | `any-browser-linux-x86_64.tar.gz` |
-| Windows 10 e 11 | `any-browser-windows-x86_64-setup.exe` |
-| macOS 11+ (Apple Silicon e Intel) | `any-browser-macos-universal.dmg` |
+| Other distributions (glibc 2.34+) | `any-browser-linux-x86_64.tar.gz` |
+| Windows 10 and 11 | `any-browser-windows-x86_64-setup.exe` |
+| macOS 11+ (Apple Silicon and Intel) | `any-browser-macos-universal.dmg` |
 
-No Linux em ARM, troque `x86_64` por `aarch64`.
+On Linux on ARM, replace `x86_64` with `aarch64`.
 
-**Fedora, RHEL e AlmaLinux**
+**Fedora, RHEL and AlmaLinux**
 
 ```sh
 sudo dnf install https://github.com/mauriciofsnts/any-browser/releases/latest/download/any-browser-linux-x86_64.rpm
 ```
 
-**Ubuntu e Debian**
+**Ubuntu and Debian**
 
 ```sh
 curl -fLo /tmp/any-browser.deb https://github.com/mauriciofsnts/any-browser/releases/latest/download/any-browser-linux-x86_64.deb
 sudo apt install /tmp/any-browser.deb
 ```
 
-**Windows e macOS**
+**Windows and macOS**
 
-Os pacotes ainda não têm assinatura digital paga, então o sistema avisa na
-primeira abertura:
+The packages do not have a paid digital signature yet, so the system warns you
+the first time you open the app:
 
-- Windows: no aviso do SmartScreen, clique em "Mais informações" e "Executar assim mesmo".
-- macOS: arraste o app para Aplicativos, tente abrir uma vez e depois libere em
-  Ajustes do Sistema → Privacidade e Segurança → "Abrir Mesmo Assim".
+- Windows: in the SmartScreen warning, click "More info" and then "Run anyway".
+- macOS: drag the app to Applications, try to open it once, then allow it in
+  System Settings → Privacy & Security → "Open Anyway".
 
-Para atualizar, instale a versão nova por cima.
+To update, install the new version over the old one.
 
-## Compilar do código
+## Building from source
 
-### Requisitos
+### Requirements
 
-- [Rust](https://rustup.rs) 1.85 ou mais novo
-- Um compilador C e o CMake (usados pela biblioteca de criptografia do SDK da AWS)
+- [Rust](https://rustup.rs) 1.85 or newer
+- A C compiler and CMake (used by the cryptography library of the AWS SDK)
 
 <details>
-<summary><b>Linux: dependências do sistema</b></summary>
+<summary><b>Linux: system dependencies</b></summary>
 
 Debian/Ubuntu:
 
@@ -166,16 +171,16 @@ sudo dnf install gcc gcc-c++ cmake pkgconf-pkg-config \
   mesa-libGL-devel
 ```
 
-Para guardar a secret key no cofre é preciso um serviço Secret Service rodando
-(GNOME Keyring ou KWallet). Sem ele o programa funciona, mas guarda a chave no
-arquivo de configuração e avisa.
+Keeping the secret key in the vault needs a running Secret Service (GNOME
+Keyring or KWallet). Without one the app still works, but it keeps the key in
+the settings file and tells you so.
 
-Os diálogos de abrir e salvar usam o XDG Desktop Portal
-(`xdg-desktop-portal` com `xdg-desktop-portal-gtk` ou `-kde`).
+The open and save dialogs use the XDG Desktop Portal (`xdg-desktop-portal` with
+`xdg-desktop-portal-gtk` or `-kde`).
 
 </details>
 
-### Compilar e rodar
+### Build and run
 
 ```sh
 git clone https://github.com/mauriciofsnts/any-browser.git
@@ -185,7 +190,7 @@ cargo build --release
 ```
 
 <details>
-<summary><b>Linux: atalho no menu de aplicativos</b></summary>
+<summary><b>Linux: entry in the applications menu</b></summary>
 
 ```sh
 install -Dm755 target/release/any-browser ~/.local/bin/any-browser
@@ -195,95 +200,111 @@ install -Dm644 assets/any-browser.desktop ~/.local/share/applications/any-browse
 
 </details>
 
-## Atalhos
+## Shortcuts
 
-`Ctrl` no Windows e Linux, `⌘` no macOS.
+`Ctrl` on Windows and Linux, `⌘` on macOS.
 
-| Ação | Atalho |
+| Action | Shortcut |
 | --- | --- |
-| Abrir | Duplo clique, `Ctrl+O`, `Ctrl+↓` |
-| Visualização Rápida | `Espaço` (as setas trocam de arquivo) |
-| Renomear | `Enter`, `F2` ou clicar no nome já selecionado |
-| Pasta acima | `Ctrl+↑`, `Backspace` |
-| Voltar / Avançar | `Ctrl+[` / `Ctrl+]` |
-| Lista / Ícones / Galeria | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
-| Nova aba / Fechar aba | `Ctrl+T` / `Ctrl+W` |
-| Próxima / anterior aba | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Abrir pasta em nova aba | `Ctrl` + duplo clique |
-| Nova pasta | `Ctrl+Shift+N` |
-| Enviar arquivos | `Ctrl+Shift+U` |
-| Copiar / Recortar / Colar | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
-| Copiar caminho | `Ctrl+Shift+C` |
-| Mover para a Lixeira | `Delete`, `Ctrl+Backspace` |
-| Apagar para sempre | `Shift+Delete`, `Ctrl+Alt+Backspace` |
-| Desfazer | `Ctrl+Z` |
-| Buscar | `Ctrl+F` |
-| Informações | `Ctrl+I` |
-| Contas | `Ctrl+,` |
-| Atualizar | `Ctrl+R`, `F5` |
-| Selecionar tudo | `Ctrl+A` |
+| Open | Double-click, `Ctrl+O`, `Ctrl+↓` |
+| Quick Look | `Space` (the arrows move between files) |
+| Rename | `Enter`, `F2` or a click on the name of the selected item |
+| Parent folder | `Ctrl+↑`, `Backspace` |
+| Back / Forward | `Ctrl+[` / `Ctrl+]` |
+| List / Icons / Gallery | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| New tab / Close tab | `Ctrl+T` / `Ctrl+W` |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Open folder in a new tab | `Ctrl` + double-click |
+| New folder | `Ctrl+Shift+N` |
+| Upload files | `Ctrl+Shift+U` |
+| Copy / Cut / Paste | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` |
+| Copy path | `Ctrl+Shift+C` |
+| Move to Trash | `Delete`, `Ctrl+Backspace` |
+| Delete forever | `Shift+Delete`, `Ctrl+Alt+Backspace` |
+| Undo | `Ctrl+Z` |
+| Search | `Ctrl+F` |
+| Info | `Ctrl+I` |
+| Accounts | `Ctrl+,` |
+| Refresh | `Ctrl+R`, `F5` |
+| Select all | `Ctrl+A` |
 
-Ao arrastar itens, segure `Alt` para copiar em vez de mover.
+When dragging items, hold `Alt` to copy instead of moving.
 
-## Onde ficam os dados
+## Where the data is
 
-| Sistema | Pasta |
+| System | Folder |
 | --- | --- |
 | Linux | `~/.config/any-browser/` |
 | Windows | `%APPDATA%\anybrowser\any-browser\config\` |
 | macOS | `~/Library/Application Support/dev.anybrowser.any-browser/` |
 
-- `accounts.json`: contas (a secret key fica no cofre do sistema)
-- `state.json`: preferências da janela
-- `transfers.json`: transferências não terminadas
+- `accounts.json`: accounts (the secret key is in the system's vault)
+- `state.json`: window preferences
+- `transfers.json`: unfinished transfers
 
-A Lixeira fica dentro de cada bucket, no prefixo oculto `.anybrowser-trash/`,
-que o app esconde da lista, da busca e da sincronização. Mover para a Lixeira
-copia os objetos no servidor: pastas muito grandes levam um tempo, e objetos
-acima de 5 GB não podem ser movidos assim (use "Apagar para sempre").
+The Trash lives inside each bucket, under the hidden prefix
+`.anybrowser-trash/`, which the app leaves out of the list, the search and the
+sync. Moving to the Trash copies the objects on the server: very large folders
+take a while, and objects over 5 GB cannot be moved this way (use "Delete
+forever").
 
-## Desenvolvimento
+## Development
 
-### Estrutura
+### Structure
 
 ```
 src/
-├── main.rs            janela e runtime assíncrono
-├── core/              tudo que não é interface
-│   ├── accounts.rs    contas e cofre de senhas
-│   ├── s3/            operações no S3 (buckets, listagem e busca, objetos, versões, ACL)
-│   ├── transfer/      fila de transferências com pausa, retomada e persistência
-│   ├── sync.rs        plano de sincronização de pastas
-│   ├── trash.rs       Lixeira por bucket
-│   └── local_files.rs pastas do computador
-├── ui/                aparência e controles reutilizáveis
-│   ├── theme.rs       tema no estilo Apple (cores, fontes)
-│   ├── widgets/       botões, campos, folhas, menus…
-│   ├── format.rs      tamanhos, datas e durações em texto
-│   └── file_kind.rs   ícone e tipo de um arquivo pelo nome
-├── app/               as telas, que juntam core e ui
-│   ├── mod.rs         App, mensagens das tarefas em segundo plano, montagem da janela
-│   ├── state.rs       tipos de estado
-│   ├── session.rs     conectar, contas, somente leitura
-│   ├── browse.rs      navegação, listagem, busca, seleção
-│   ├── file_ops.rs    enviar, baixar, copiar, renomear, Lixeira, desfazer
-│   ├── tabs.rs        abas
-│   ├── input.rs       teclado, arrastar e soltar
-│   ├── preview.rs     Visualização Rápida e miniaturas
-│   ├── inspector.rs   painel de informações
-│   ├── demo.rs        modo de demonstração
-│   ├── views/         lista, ícones, galeria
-│   ├── chrome/        barra de ferramentas, lateral, caminho, transferências, avisos
-│   └── sheets/        diálogos: contas, confirmação, nome, link, sincronização
-└── tests.rs           testes de ponta a ponta
+├── main.rs            window and async runtime
+├── i18n.rs            languages of the interface
+├── core/              everything that is not interface
+│   ├── accounts.rs    accounts and password vault
+│   ├── s3/            S3 operations (buckets, listing and search, objects, versions, ACL)
+│   ├── transfer/      transfer queue with pause, resume and persistence
+│   ├── sync.rs        folder sync plan
+│   ├── trash.rs       a Trash for each bucket
+│   └── local_files.rs folders on the computer
+├── ui/                look and reusable controls
+│   ├── theme.rs       Apple-style theme (colors, fonts)
+│   ├── widgets/       buttons, fields, sheets, menus…
+│   ├── format.rs      sizes, dates and durations as text
+│   └── file_kind.rs   icon and kind of a file from its name
+├── app/               the screens, which bring core and ui together
+│   ├── mod.rs         App, messages from background tasks, window layout
+│   ├── state.rs       state types
+│   ├── session.rs     connecting, accounts, read-only mode
+│   ├── browse.rs      navigation, listing, search, selection
+│   ├── visited.rs     visited folders, kept so going back is instant
+│   ├── file_ops.rs    upload, download, copy, rename, Trash, undo
+│   ├── tabs.rs        tabs
+│   ├── input.rs       keyboard, drag and drop
+│   ├── preview.rs     Quick Look and thumbnails
+│   ├── inspector.rs   info panel
+│   ├── demo.rs        demo mode
+│   ├── views/         list, icons, gallery
+│   ├── chrome/        toolbar, sidebar, path bar, transfers, notifications
+│   └── sheets/        dialogs: accounts, confirmation, name, link, sync
+└── tests.rs           end-to-end tests
 ```
 
-`app` usa `core` e `ui`; `core` e `ui` não usam `app` nem um ao outro.
+`app` uses `core` and `ui`; `core` and `ui` use neither `app` nor each other.
+All three use `i18n`.
 
-### Testes
+### Languages
 
-Os testes de ponta a ponta rodam contra um servidor S3 de verdade. Um jeito
-rápido é o [`s3s-fs`](https://github.com/Nugine/s3s):
+Every text of the interface is written in all languages where it is used:
+
+```rust
+tr!("Empty folder", "Pasta vazia")
+trf!("{n} items", "{n} itens")
+```
+
+To add a language, include it in `Lang` and in both macros of `src/i18n.rs`: the
+compiler points out every text still to be translated.
+
+### Tests
+
+The end-to-end tests run against a real S3 server. A quick way is
+[`s3s-fs`](https://github.com/Nugine/s3s):
 
 ```sh
 cargo install s3s-fs --features binary
@@ -291,54 +312,56 @@ s3s-fs --host 127.0.0.1 --port 8014 --access-key testkey --secret-key testsecret
 S3_TEST_ENDPOINT=http://127.0.0.1:8014 S3_TEST_ACCESS_KEY=testkey S3_TEST_SECRET_KEY=testsecret123 cargo test
 ```
 
-Sem essas variáveis, os testes de ponta a ponta são pulados e só os testes de
-unidade rodam.
+Without these variables the end-to-end tests are skipped and only the unit
+tests run.
 
-### Modo de demonstração
+### Demo mode
 
-Para gerar capturas de tela há um modo que conecta numa conta só em memória
-(não grava configurações), abre uma pasta, tira uma captura e fecha:
+To take screenshots there is a mode that connects to an in-memory account (it
+saves no settings), opens a folder, takes a screenshot and quits:
 
 ```sh
 ANYBROWSER_DEMO=http://127.0.0.1:8014,testkey,testsecret123 \
-ANYBROWSER_DEMO_BUCKET=fotos ANYBROWSER_DEMO_SELECT=foto.png \
-ANYBROWSER_DEMO_SHOW=info ANYBROWSER_THEME=dark \
-ANYBROWSER_SCREENSHOT=tela.png ./target/debug/any-browser
+ANYBROWSER_DEMO_BUCKET=photos ANYBROWSER_DEMO_SELECT=photo.png \
+ANYBROWSER_DEMO_SHOW=info ANYBROWSER_LANG=en ANYBROWSER_THEME=dark \
+ANYBROWSER_SCREENSHOT=screen.png ./target/debug/any-browser
 ```
 
-| Variável | Valores |
+| Variable | Values |
 | --- | --- |
-| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `readonly`, `thumbs`, `disconnected`, `trash` (este move a seleção para a Lixeira no servidor de teste) |
+| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `readonly`, `thumbs`, `disconnected`, `trash` (this one moves the selection to the Trash on the test server) |
 | `ANYBROWSER_DEMO_VIEW` | `icons`, `gallery` |
-| `ANYBROWSER_DEMO_SEARCH` | texto a buscar no bucket inteiro |
-| `ANYBROWSER_DEMO_PREFIX` | pasta a abrir dentro do bucket |
+| `ANYBROWSER_DEMO_SEARCH` | text to search for in the whole bucket |
+| `ANYBROWSER_DEMO_PREFIX` | folder to open inside the bucket |
+| `ANYBROWSER_LANG` | `en`, `pt` |
 | `ANYBROWSER_THEME` | `light`, `dark` |
 
-### Publicar uma versão
+### Publishing a version
 
-Atualize `version` no `Cargo.toml` (e o `Cargo.lock`, com `cargo check`), faça o
-commit e envie uma tag com o mesmo número:
+Update `version` in `Cargo.toml` (and `Cargo.lock`, with `cargo check`), commit,
+and push a tag with the same number:
 
 ```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-O workflow `Release` gera os pacotes de Linux, Windows e macOS e publica a
-release. Para só testar os pacotes, rode o workflow à mão na aba Actions. Os
-scripts ficam em `packaging/`; os pacotes de Linux também saem localmente:
+The `Release` workflow builds the Linux, Windows and macOS packages and
+publishes the release. To only test the packages, run the workflow by hand from
+the Actions tab. The scripts are in `packaging/`; the Linux packages can also be
+built locally:
 
 ```sh
 podman run --rm -v "$PWD:/src:Z" -w /src almalinux:9 packaging/linux.sh
 ```
 
-## Créditos
+## Credits
 
-- Fonte [Inter](https://rsms.me/inter/), SIL Open Font License 1.1 (`assets/fonts/Inter-OFL.txt`)
-- Ícones [Phosphor](https://phosphoricons.com), licença MIT
-- Interface com [egui/eframe](https://github.com/emilk/egui) e acesso ao S3 com o
+- [Inter](https://rsms.me/inter/) font, SIL Open Font License 1.1 (`assets/fonts/Inter-OFL.txt`)
+- [Phosphor](https://phosphoricons.com) icons, MIT license
+- Interface with [egui/eframe](https://github.com/emilk/egui) and S3 access with the
   [AWS SDK for Rust](https://github.com/awslabs/aws-sdk-rust)
 
-## Licença
+## License
 
-Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).
+Distributed under the MIT license. See [LICENSE](LICENSE).

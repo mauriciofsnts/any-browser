@@ -16,7 +16,7 @@ impl App {
             return;
         }
         let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
-            self.toast_error("Abra um bucket antes de enviar arquivos.");
+            self.toast_error(tr!("Open a bucket before uploading files.", "Abra um bucket antes de enviar arquivos."));
             return;
         };
         let prefix = self.prefix.clone();
@@ -47,8 +47,8 @@ impl App {
             let _ = tx.send(Msg::Job {
                 result: Ok(match n {
                     0 => String::new(),
-                    1 => "Enviando 1 arquivo".into(),
-                    n => format!("Enviando {n} arquivos"),
+                    1 => tr!("Uploading 1 file", "Enviando 1 arquivo").into(),
+                    n => trf!("Uploading {n} files", "Enviando {n} arquivos"),
                 }),
                 refresh: false,
                 refresh_buckets: false,
@@ -63,7 +63,7 @@ impl App {
         if self.deny_write() {
             return;
         }
-        if let Some(files) = rfd::FileDialog::new().set_title("Enviar arquivos").pick_files() {
+        if let Some(files) = rfd::FileDialog::new().set_title(tr!("Upload files", "Enviar arquivos")).pick_files() {
             self.upload_paths(files);
         }
     }
@@ -72,7 +72,7 @@ impl App {
         if self.deny_write() {
             return;
         }
-        if let Some(dir) = rfd::FileDialog::new().set_title("Enviar pasta").pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title(tr!("Upload folder", "Enviar pasta")).pick_folder() {
             self.upload_paths(vec![dir]);
         }
     }
@@ -92,12 +92,12 @@ impl App {
             session,
             NewTransfer { open_after: true, ..NewTransfer::new(Direction::Download, bucket, entry.key.clone(), path, entry.size) },
         );
-        self.toast_info(format!("Abrindo \"{}\"…", entry.name));
+        self.toast_info(trf!("Opening \"{}\"…", "Abrindo \"{}\"…", entry.name));
     }
 
     pub(super) fn open_entry(&mut self, entry: Entry) {
         if trash::is_trash_key(&entry.key) {
-            self.toast_info("Para abrir este item, ponha-o de volta primeiro.");
+            self.toast_info(tr!("To open this item, put it back first.", "Para abrir este item, ponha-o de volta primeiro."));
             return;
         }
         if entry.is_dir {
@@ -118,16 +118,16 @@ impl App {
         if items.len() == 1 && !items[0].is_dir {
             let item = &items[0];
             if let Some(path) = rfd::FileDialog::new()
-                .set_title("Salvar como")
+                .set_title(tr!("Save as", "Salvar como"))
                 .set_file_name(&item.name)
                 .save_file()
             {
                 self.transfers.enqueue(session, NewTransfer::new(Direction::Download, bucket, item.key.clone(), path, item.size));
-                self.toast_info(format!("Baixando \"{}\"", item.name));
+                self.toast_info(trf!("Downloading \"{}\"", "Baixando \"{}\"", item.name));
             }
             return;
         }
-        let Some(dir) = rfd::FileDialog::new().set_title("Baixar para…").pick_folder() else {
+        let Some(dir) = rfd::FileDialog::new().set_title(tr!("Download to…", "Baixar para…")).pick_folder() else {
             return;
         };
         let manager = self.transfers.clone();
@@ -152,8 +152,8 @@ impl App {
                 }
             }
             Ok(match n {
-                1 => "Baixando 1 arquivo".into(),
-                n => format!("Baixando {n} arquivos"),
+                1 => tr!("Downloading 1 file", "Baixando 1 arquivo").into(),
+                n => trf!("Downloading {n} files", "Baixando {n} arquivos"),
             })
         });
     }
@@ -199,7 +199,7 @@ impl App {
             for (original, in_trash) in &pairs {
                 session.copy_tree(&bucket, original, &bucket, in_trash, true).await?;
             }
-            Ok(if n == 1 { "1 item movido para a Lixeira".into() } else { format!("{n} itens movidos para a Lixeira") })
+            Ok(if n == 1 { tr!("1 item moved to the Trash", "1 item movido para a Lixeira").into() } else { trf!("{n} items moved to the Trash", "{n} itens movidos para a Lixeira") })
         });
     }
 
@@ -236,7 +236,7 @@ impl App {
                 let dst = if taken { copy_name(original) } else { original.clone() };
                 session.copy_tree(&bucket, in_trash, &bucket, &dst, true).await?;
             }
-            Ok(if n == 1 { "1 item posto de volta".into() } else { format!("{n} itens postos de volta") })
+            Ok(if n == 1 { tr!("1 item put back", "1 item posto de volta").into() } else { trf!("{n} items put back", "{n} itens postos de volta") })
         });
     }
 
@@ -246,9 +246,9 @@ impl App {
         }
         let Some(bucket) = self.bucket.clone() else { return };
         self.confirm = Some(Confirm {
-            title: "Esvaziar a Lixeira?".into(),
-            text: format!("Os itens na Lixeira de \"{bucket}\" serão apagados para sempre. Esta ação não pode ser desfeita."),
-            button: "Esvaziar".into(),
+            title: tr!("Empty the Trash?", "Esvaziar a Lixeira?").into(),
+            text: trf!("The items in the Trash of \"{bucket}\" will be deleted forever. This cannot be undone.", "Os itens na Lixeira de \"{bucket}\" serão apagados para sempre. Esta ação não pode ser desfeita."),
+            button: tr!("Empty", "Esvaziar").into(),
             action: ConfirmAction::EmptyTrash(bucket),
         });
     }
@@ -258,7 +258,7 @@ impl App {
             return;
         }
         let Some(op) = self.undo.pop() else {
-            self.toast_info("Nada para desfazer");
+            self.toast_info(tr!("Nothing to undo", "Nada para desfazer"));
             return;
         };
         let Some(session) = self.session.clone() else { return };
@@ -273,26 +273,26 @@ impl App {
                     for (original, in_trash) in &items {
                         session.copy_tree(&bucket, in_trash, &bucket, original, true).await?;
                     }
-                    Ok(if items.len() == 1 { "1 item restaurado".into() } else { format!("{} itens restaurados", items.len()) })
+                    Ok(if items.len() == 1 { tr!("1 item restored", "1 item restaurado").into() } else { trf!("{} items restored", "{} itens restaurados", items.len()) })
                 }
                 UndoOp::Move { src_bucket, dst_bucket, items } => {
                     for (from, to) in &items {
                         session.copy_tree(&dst_bucket, to, &src_bucket, from, true).await?;
                     }
-                    Ok("Desfeito".into())
+                    Ok(tr!("Undone", "Desfeito").into())
                 }
                 UndoOp::Copy { bucket, keys } => {
                     for (i, k) in keys.iter().enumerate() {
                         session.copy_tree(&bucket, k, &bucket, &trash::trash_key(k, millis, seq + i + 1), true).await?;
                     }
-                    Ok("Cópia desfeita; as cópias foram para a Lixeira".into())
+                    Ok(tr!("Copy undone; the copies are in the Trash", "Cópia desfeita; as cópias foram para a Lixeira").into())
                 }
                 UndoOp::NewFolder { bucket, key } => {
                     if session.list_all(&bucket, &key).await?.iter().any(|o| o.key != key) {
-                        anyhow::bail!("A pasta não está mais vazia; mova-a para a Lixeira se quiser apagá-la.");
+                        anyhow::bail!(tr!("The folder is no longer empty; move it to the Trash to delete it.", "A pasta não está mais vazia; mova-a para a Lixeira se quiser apagá-la."));
                     }
                     session.delete_keys(&bucket, &[key]).await?;
-                    Ok("Pasta removida".into())
+                    Ok(tr!("Folder removed", "Pasta removida").into())
                 }
             }
         });
@@ -313,14 +313,14 @@ impl App {
         if self.in_trash() {
             let keys: Vec<String> = items.iter().filter_map(|e| trash::item_folder(&e.key)).collect();
             let title = if items.len() == 1 {
-                format!("Apagar \"{}\" para sempre?", items[0].name)
+                trf!("Delete \"{}\" forever?", "Apagar \"{}\" para sempre?", items[0].name)
             } else {
-                format!("Apagar {} itens para sempre?", items.len())
+                trf!("Delete {} items forever?", "Apagar {} itens para sempre?", items.len())
             };
             self.confirm = Some(Confirm {
                 title,
-                text: "Esta ação não pode ser desfeita.".into(),
-                button: "Apagar".into(),
+                text: tr!("This cannot be undone.", "Esta ação não pode ser desfeita.").into(),
+                button: tr!("Delete", "Apagar").into(),
                 action: ConfirmAction::DeleteKeys { bucket, keys },
             });
             return;
@@ -329,23 +329,23 @@ impl App {
             let it = &items[0];
             if it.is_dir {
                 (
-                    format!("Apagar a pasta \"{}\"?", it.name),
-                    "A pasta e tudo o que há dentro dela serão apagados. Esta ação não pode ser desfeita.".to_string(),
+                    trf!("Delete the folder \"{}\"?", "Apagar a pasta \"{}\"?", it.name),
+                    tr!("The folder and everything in it will be deleted. This cannot be undone.", "A pasta e tudo o que há dentro dela serão apagados. Esta ação não pode ser desfeita.").to_string(),
                 )
             } else {
                 (
-                    format!("Apagar \"{}\"?", it.name),
-                    "Este item será apagado imediatamente. Esta ação não pode ser desfeita.".to_string(),
+                    trf!("Delete \"{}\"?", "Apagar \"{}\"?", it.name),
+                    tr!("This item will be deleted immediately. This cannot be undone.", "Este item será apagado imediatamente. Esta ação não pode ser desfeita.").to_string(),
                 )
             }
         } else {
             let folders = items.iter().any(|e| e.is_dir);
             (
-                format!("Apagar {} itens?", items.len()),
+                trf!("Delete {} items?", "Apagar {} itens?", items.len()),
                 if folders {
-                    "Os itens selecionados e todo o conteúdo das pastas serão apagados imediatamente. Esta ação não pode ser desfeita."
+                    tr!("The selected items and everything in the folders will be deleted immediately. This cannot be undone.", "Os itens selecionados e todo o conteúdo das pastas serão apagados imediatamente. Esta ação não pode ser desfeita.")
                 } else {
-                    "Os itens selecionados serão apagados imediatamente. Esta ação não pode ser desfeita."
+                    tr!("The selected items will be deleted immediately. This cannot be undone.", "Os itens selecionados serão apagados imediatamente. Esta ação não pode ser desfeita.")
                 }
                 .to_string(),
             )
@@ -353,7 +353,7 @@ impl App {
         self.confirm = Some(Confirm {
             title,
             text,
-            button: "Apagar".into(),
+            button: tr!("Delete", "Apagar").into(),
             action: ConfirmAction::DeleteKeys {
                 bucket,
                 keys: items.into_iter().map(|e| e.key).collect(),
@@ -374,11 +374,11 @@ impl App {
         }
         let n = keys.len();
         self.clip = Some(Clip { bucket, keys, cut });
-        let what = if n == 1 { "1 item".to_string() } else { format!("{n} itens") };
+        let what = if n == 1 { "1 item".to_string() } else { trf!("{n} items", "{n} itens") };
         self.toast_info(if cut {
-            format!("{what} pronto(s) para mover — abra o destino e cole")
+            trf!("{what} ready to move — open the destination and paste", "{what} pronto(s) para mover — abra o destino e cole")
         } else {
-            format!("{what} copiado(s)")
+            trf!("{what} copied", "{what} copiado(s)")
         });
     }
 
@@ -433,10 +433,10 @@ impl App {
                 n += session.copy_tree(&clip.bucket, from, &bucket, to, cut).await?;
             }
             Ok(match (n, cut) {
-                (1, true) => "1 item movido".into(),
-                (1, false) => "1 item copiado".into(),
-                (n, true) => format!("{n} itens movidos"),
-                (n, false) => format!("{n} itens copiados"),
+                (1, true) => tr!("1 item moved", "1 item movido").into(),
+                (1, false) => tr!("1 item copied", "1 item copiado").into(),
+                (n, true) => trf!("{n} items moved", "{n} itens movidos"),
+                (n, false) => trf!("{n} items copied", "{n} itens copiados"),
             })
         });
     }
@@ -463,7 +463,7 @@ impl App {
         let name = r.text.trim().trim_matches('/').to_string();
         if name.is_empty() || name.contains('/') {
             if name.contains('/') {
-                self.toast_error("O nome não pode conter \"/\".");
+                self.toast_error(tr!("The name cannot contain \"/\".", "O nome não pode conter \"/\"."));
             }
             return;
         }
@@ -478,7 +478,7 @@ impl App {
             return;
         }
         if self.entries.iter().any(|e| e.key == dst) {
-            self.toast_error(format!("Já existe um item chamado \"{name}\"."));
+            self.toast_error(trf!("There is already an item named \"{name}\".", "Já existe um item chamado \"{name}\"."));
             return;
         }
         // Show the new name right away; the listing refresh confirms it.
@@ -495,7 +495,7 @@ impl App {
         self.job_undo(true, undo, async move {
             // The name may be taken by an item that is not in the list.
             if partial && session.exists(&bucket, &dst).await? {
-                anyhow::bail!("Já existe um item chamado \"{name}\".");
+                anyhow::bail!(trf!("There is already an item named \"{name}\".", "Já existe um item chamado \"{name}\"."));
             }
             session.copy_tree(&bucket, &key, &bucket, &dst, true).await?;
             Ok(String::new())
@@ -509,35 +509,35 @@ impl App {
         if self.bucket.is_none() || self.in_trash() {
             return;
         }
-        let mut name = "Nova pasta".to_string();
+        let mut name = tr!("New folder", "Nova pasta").to_string();
         let mut i = 2;
         while self.entries.iter().any(|e| e.is_dir && e.name == name) {
-            name = format!("Nova pasta {i}");
+            name = trf!("New folder {i}", "Nova pasta {i}");
             i += 1;
         }
         self.input = Some(Input {
-            title: "Nova pasta".into(),
-            message: format!("Criar uma pasta em {}.", self.location_label()),
+            title: tr!("New folder", "Nova pasta").into(),
+            message: trf!("Create a folder in {}.", "Criar uma pasta em {}.", self.location_label()),
             value: name,
-            button: "Criar".into(),
+            button: tr!("Create", "Criar").into(),
             action: InputAction::NewFolder,
             focus: true,
         });
     }
 }
 
-/// "foto.jpg" -> "foto cópia.jpg", folders "x/" -> "x cópia/".
+/// "photo.jpg" -> "photo copy.jpg", folders "x/" -> "x copy/".
 fn copy_name(key: &str) -> String {
     if let Some(stripped) = key.strip_suffix('/') {
-        return format!("{stripped} cópia/");
+        return trf!("{stripped} copy/", "{stripped} cópia/");
     }
     let (dir, name) = match key.rfind('/') {
         Some(i) => (&key[..=i], &key[i + 1..]),
         None => ("", key),
     };
     match name.rfind('.').filter(|&i| i > 0) {
-        Some(i) => format!("{dir}{} cópia{}", &name[..i], &name[i..]),
-        None => format!("{dir}{name} cópia"),
+        Some(i) => trf!("{dir}{} copy{}", "{dir}{} cópia{}", &name[..i], &name[i..]),
+        None => trf!("{dir}{name} copy", "{dir}{name} cópia"),
     }
 }
 
@@ -547,8 +547,8 @@ mod tests {
 
     #[test]
     fn copy_names() {
-        assert_eq!(copy_name("a/foto.jpg"), "a/foto cópia.jpg");
-        assert_eq!(copy_name("a/pasta/"), "a/pasta cópia/");
-        assert_eq!(copy_name(".env"), ".env cópia");
+        assert_eq!(copy_name("a/photo.jpg"), "a/photo copy.jpg");
+        assert_eq!(copy_name("a/folder/"), "a/folder copy/");
+        assert_eq!(copy_name(".env"), ".env copy");
     }
 }

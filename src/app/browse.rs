@@ -1,6 +1,6 @@
 //! Moving around buckets and folders: listing, searching, sorting, selecting.
 
-use super::state::{SearchScope, SortColumn, ViewMode};
+use super::state::{HeldList, SearchScope, SortColumn, ViewMode};
 use super::{App, Msg};
 use crate::core::s3::{Entry, Pages, Search};
 use crate::core::trash;
@@ -13,11 +13,13 @@ use std::time::{Duration, Instant};
 const SEARCH_LIMIT: usize = 2000;
 pub(super) const SEARCH_PAGES: usize = 50;
 /// Keys in a page of a listing (the most S3 sends per request).
-const PAGE_SIZE: usize = 1000;
+pub(super) const PAGE_SIZE: usize = 1000;
 /// Load the next page when this few rows are left below the visible ones.
 const LOAD_AHEAD: usize = 200;
 /// Lists longer than this are not fetched again after every change.
 const AUTO_REFRESH_MAX: usize = 10 * PAGE_SIZE;
+/// Quick listings finish before a spinner would be more than a blink.
+const SPINNER_DELAY: Duration = Duration::from_millis(250);
 
 impl App {
     fn location(&self) -> Option<(String, String)> {
@@ -33,6 +35,13 @@ impl App {
                 }
             }
         }
+        self.open_location(bucket, prefix, false);
+    }
+
+    /// With `resume`, a folder still remembered opens as it was left, with
+    /// its selection and scroll position.
+    fn open_location(&mut self, bucket: String, prefix: String, resume: bool) {
+        self.hold_list();
         if self.bucket.as_deref() != Some(bucket.as_str()) {
             self.bucket = Some(bucket.clone());
             self.versioning = None;
@@ -50,7 +59,68 @@ impl App {
         self.filter.clear();
         self.search_due = None;
         self.rename = None;
-        self.refresh();
+        self.selected.clear();
+        self.cursor = None;
+        self.anchor = None;
+        match self.take_visited() {
+            Some(list) => self.show_visited(list, resume),
+            None => {
+                // What was on screen is already held; there is nothing here yet.
+                self.awaiting_list = true;
+                self.start_listing(false);
+            }
+        }
+    }
+
+    /// What is remembered of the open folder, if it has the item to reveal.
+    fn take_visited(&mut self) -> Option<HeldList> {
+        let (bucket, prefix) = self.location()?;
+        // The folder on screen may be the one to go back to.
+        if self.outgoing.as_ref().is_some_and(|o| o.bucket.as_ref() == Some(&bucket) && o.prefix == prefix) {
+            self.visited.remember(self.outgoing.take()?);
+        }
+        let list = self.visited.take(&bucket, &prefix)?;
+        match &self.reveal_key {
+            Some(key) if !list.entries.iter().any(|e| &e.key == key) => None,
+            _ => Some(list),
+        }
+    }
+
+    /// Shows a remembered folder at once and brings it up to date, if that
+    /// takes a single request. A longer list offers to refresh instead.
+    fn show_visited(&mut self, list: HeldList, resume: bool) {
+        self.stop_listing();
+        self.drop_outgoing();
+        self.replace_on_page = false;
+        self.awaiting_list = false;
+        self.more_failed = false;
+        self.list_error = None;
+        self.searched.clear();
+        self.entries = list.entries;
+        self.view = list.view;
+        self.next_page = list.next_page;
+        self.stale = list.stale;
+        self.view_dirty = true;
+        self.scroll_start_at(0.0);
+        if resume {
+            self.selected = list.selected;
+            self.cursor = list.cursor;
+            self.rebuild_view();
+            self.anchor = self.cursor;
+            let (mode, offset) = list.scroll;
+            if mode == self.view_mode && mode != ViewMode::Gallery {
+                self.scroll_start_at(offset);
+                self.scroll_to = None;
+            } else {
+                self.scroll_to = self.cursor;
+            }
+        }
+        if self.entries.len() <= PAGE_SIZE {
+            self.start_listing(true);
+        } else {
+            self.reveal_key = None;
+            self.stale = true;
+        }
     }
 
     pub(super) fn open_bucket(&mut self, name: String) {
@@ -89,7 +159,7 @@ impl App {
             if let Some(cur) = self.location() {
                 self.forward.push(cur);
             }
-            self.go_to(b, p, false);
+            self.open_location(b, p, true);
         }
     }
 
@@ -98,15 +168,8 @@ impl App {
             if let Some(cur) = self.location() {
                 self.back.push(cur);
             }
-            self.go_to(b, p, false);
+            self.open_location(b, p, true);
         }
-    }
-
-    fn refresh(&mut self) {
-        self.selected.clear();
-        self.cursor = None;
-        self.anchor = None;
-        self.start_listing(false);
     }
 
     pub(super) fn refresh_keep_selection(&mut self) {
@@ -130,6 +193,96 @@ impl App {
         if let Some(t) = self.list_task.take() {
             t.abort();
         }
+    }
+
+    /// Keeps the current list on screen until the next one arrives, so that
+    /// opening a folder does not flash an empty list.
+    fn hold_list(&mut self) {
+        let nothing_shown = self.entries.is_empty() && self.awaiting_list;
+        if self.outgoing.is_some() || self.session.is_none() || self.bucket.is_none() || nothing_shown {
+            return;
+        }
+        self.rebuild_view();
+        let scroll = match self.view_mode {
+            // A position among filtered items means nothing in the whole folder.
+            _ if !self.filter.is_empty() => 0.0,
+            ViewMode::List => self.list_scroll,
+            ViewMode::Icons => self.grid_scroll.0,
+            ViewMode::Gallery => 0.0,
+        };
+        self.outgoing = Some(HeldList {
+            bucket: self.bucket.clone(),
+            prefix: self.prefix.clone(),
+            filter: self.filter.clone(),
+            searched: self.searched.clone(),
+            entries: std::mem::take(&mut self.entries),
+            view: std::mem::take(&mut self.view),
+            next_page: self.next_page.take(),
+            stale: self.stale,
+            selected: self.selected.clone(),
+            cursor: self.cursor,
+            scroll_to: None,
+            list_error: self.list_error.take(),
+            scroll: (self.view_mode, scroll),
+            since: Instant::now(),
+        });
+    }
+
+    pub(super) fn drop_outgoing(&mut self) {
+        if let Some(left) = self.outgoing.take() {
+            self.visited.remember(left);
+            self.scroll_start_at(0.0);
+        }
+    }
+
+    fn scroll_start_at(&mut self, offset: f32) {
+        self.scroll_start = Some(offset);
+        self.list_scroll = offset;
+        self.grid_scroll.0 = offset;
+    }
+
+    /// Whether a listing is taking long enough to say so.
+    pub(super) fn listing_is_slow(&self) -> bool {
+        if !self.listing {
+            return false;
+        }
+        let due = SPINNER_DELAY.saturating_sub(self.listing_since.elapsed());
+        if !due.is_zero() {
+            self.ctx.request_repaint_after(due);
+        }
+        due.is_zero()
+    }
+
+    pub(super) fn cursor_key(&self) -> Option<String> {
+        let &i = self.view.get(self.cursor?)?;
+        self.entries.get(i).map(|e| e.key.clone())
+    }
+
+    /// Runs `f` with the list that is on screen in place of the open one: they
+    /// differ while a folder loads. Only for drawing, never for acting on items.
+    pub(super) fn with_shown_list<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some(mut held) = self.outgoing.take() else { return f(self) };
+        self.swap_list(&mut held);
+        let result = f(self);
+        self.swap_list(&mut held);
+        self.outgoing = Some(held);
+        result
+    }
+
+    fn swap_list(&mut self, o: &mut HeldList) {
+        use std::mem::swap;
+        swap(&mut self.bucket, &mut o.bucket);
+        swap(&mut self.prefix, &mut o.prefix);
+        swap(&mut self.filter, &mut o.filter);
+        swap(&mut self.searched, &mut o.searched);
+        swap(&mut self.entries, &mut o.entries);
+        swap(&mut self.view, &mut o.view);
+        swap(&mut self.next_page, &mut o.next_page);
+        swap(&mut self.stale, &mut o.stale);
+        swap(&mut self.selected, &mut o.selected);
+        swap(&mut self.cursor, &mut o.cursor);
+        swap(&mut self.scroll_to, &mut o.scroll_to);
+        swap(&mut self.list_error, &mut o.list_error);
     }
 
     pub(super) fn in_trash(&self) -> bool {
@@ -162,10 +315,13 @@ impl App {
         }
         self.replace_on_page = keep;
         if !keep {
+            self.hold_list();
+            self.list_error = None;
             self.entries.clear();
             self.view.clear();
             self.next_page = None;
         }
+        self.awaiting_list = !keep || self.deep_search();
         self.stale = false;
         self.search_due = None;
         self.fetch(pages);
@@ -198,6 +354,7 @@ impl App {
         let generation = self.list_generation;
         self.view_dirty = true;
         self.listing = true;
+        self.listing_since = Instant::now();
         self.more_failed = false;
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
@@ -291,7 +448,7 @@ impl App {
             return;
         }
         self.view_dirty = false;
-        let cursor_key = self.cursor.and_then(|c| self.view.get(c)).and_then(|&i| self.entries.get(i)).map(|e| e.key.clone());
+        let cursor_key = self.cursor_key();
         let filter = self.filter.to_lowercase();
         let mut view: Vec<usize> = (0..self.entries.len())
             .filter(|&i| filter.is_empty() || self.entries[i].name.to_lowercase().contains(&filter))

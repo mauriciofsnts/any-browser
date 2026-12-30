@@ -1,8 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Any Browser
-GenericName=Cliente S3
-Comment=Navegue, envie e baixe arquivos do Amazon S3 e serviços compatíveis
+GenericName=S3 Client
+GenericName[pt]=Cliente S3
+Comment=Browse, upload and download files on Amazon S3 and compatible services
+Comment[pt]=Navegue, envie e baixe arquivos do Amazon S3 e serviços compatíveis
 Exec=any-browser
 Icon=any-browser
 Terminal=false

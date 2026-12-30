@@ -31,10 +31,10 @@ pub(super) enum UndoOp {
 impl UndoOp {
     pub(super) fn label(&self) -> &'static str {
         match self {
-            UndoOp::Trash { .. } => "Desfazer Mover para a Lixeira",
-            UndoOp::Move { .. } => "Desfazer Mover",
-            UndoOp::Copy { .. } => "Desfazer Copiar",
-            UndoOp::NewFolder { .. } => "Desfazer Nova pasta",
+            UndoOp::Trash { .. } => tr!("Undo Move to Trash", "Desfazer Mover para a Lixeira"),
+            UndoOp::Move { .. } => tr!("Undo Move", "Desfazer Mover"),
+            UndoOp::Copy { .. } => tr!("Undo Copy", "Desfazer Copiar"),
+            UndoOp::NewFolder { .. } => tr!("Undo New Folder", "Desfazer Nova pasta"),
         }
     }
 }
@@ -69,6 +69,25 @@ pub(super) enum ItemAction {
 pub(super) struct DragItems {
     pub(super) bucket: String,
     pub(super) keys: Vec<String>,
+}
+
+/// The list of a folder that was left. Where it is comes along, so everything
+/// drawn from it stays consistent.
+pub(super) struct HeldList {
+    pub(super) bucket: Option<String>,
+    pub(super) prefix: String,
+    pub(super) filter: String,
+    pub(super) searched: String,
+    pub(super) entries: Vec<Entry>,
+    pub(super) view: Vec<usize>,
+    pub(super) next_page: Option<String>,
+    pub(super) stale: bool,
+    pub(super) selected: HashSet<String>,
+    pub(super) cursor: Option<usize>,
+    pub(super) scroll_to: Option<usize>,
+    pub(super) list_error: Option<String>,
+    pub(super) scroll: (ViewMode, f32),
+    pub(super) since: Instant,
 }
 
 /// A tab that is not in front. The tab in front keeps its state in `App`.
@@ -246,6 +265,9 @@ pub(super) struct UiState {
     /// 0 list, 1 icons, 2 gallery.
     #[serde(default)]
     pub(super) view: u8,
+    /// A `Lang` code; `None` follows the system.
+    #[serde(default)]
+    pub(super) language: Option<String>,
 }
 
 pub(super) fn ui_state_path() -> PathBuf {

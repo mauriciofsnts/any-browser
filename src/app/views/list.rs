@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::app::browse::parent_of;
 use crate::app::state::{DragItems, ItemAction, SortColumn, ViewMode};
 use crate::app::views::{item_response, rename_editor};
+use crate::i18n::{Lang, lang};
 use crate::ui::file_kind;
 use crate::ui::format::{fmt_date, fmt_size};
 use crate::ui::theme::{self, icon};
@@ -22,25 +23,46 @@ impl App {
         }
         if self.session.is_none() {
             let mut add = false;
+            let mut language = None;
             ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Center), |ui| {
                 ui.add_space((ui.available_height() * 0.30).max(20.0));
                 widgets::big_icon(ui, icon::CLOUD, 52.0, p.tertiary);
                 ui.add_space(6.0);
-                ui.label(RichText::new("Bem-vindo ao Any Browser").font(theme::semibold(17.0)).color(p.text));
-                ui.label(RichText::new("Conecte uma conta do Amazon S3 ou de um serviço compatível.").color(p.secondary));
+                ui.label(RichText::new(tr!("Welcome to Any Browser", "Bem-vindo ao Any Browser")).font(theme::semibold(17.0)).color(p.text));
+                ui.label(RichText::new(tr!("Connect an account from Amazon S3 or a compatible service.", "Conecte uma conta do Amazon S3 ou de um serviço compatível.")).color(p.secondary));
                 ui.add_space(12.0);
-                add = widgets::primary_button(ui, "Adicionar conta…", true).clicked();
+                add = widgets::primary_button(ui, tr!("Add account…", "Adicionar conta…"), true).clicked();
+                ui.add_space(10.0);
+                for other in Lang::ALL.into_iter().filter(|l| *l != lang()) {
+                    if ui.link(other.name()).clicked() {
+                        language = Some(other);
+                    }
+                }
             });
+            if language.is_some() {
+                self.set_language(language);
+            }
             if add {
                 self.open_accounts_sheet();
             }
             return;
         }
         if self.bucket.is_none() {
-            widgets::empty_state(ui, icon::HARD_DRIVES, "Nenhum bucket selecionado", "Escolha um bucket na barra lateral.");
+            widgets::empty_state(ui, icon::HARD_DRIVES, tr!("No bucket selected", "Nenhum bucket selecionado"), tr!("Choose a bucket in the sidebar.", "Escolha um bucket na barra lateral."));
             return;
         }
         self.rebuild_view();
+        let held = self.outgoing.as_ref().map(|o| o.since.elapsed());
+        if let Some(elapsed) = held {
+            // Its items are from the folder being left: show them, inert.
+            self.fade_held_list(ui, elapsed);
+        }
+        self.with_shown_list(|app| app.folder_contents(ui, held.is_some()));
+    }
+
+    /// The open folder, or with `held` the one being left.
+    fn folder_contents(&mut self, ui: &mut Ui, held: bool) {
+        let p = theme::palette(ui.ctx());
         if !self.filter.is_empty() && !self.in_trash() {
             self.search_scope_bar(ui);
         }
@@ -49,16 +71,30 @@ impl App {
         }
         self.partial_bar(ui);
 
+        if let Some(error) = self.list_error.clone().filter(|_| self.view.is_empty()) {
+            let title = if self.searched.is_empty() { tr!("Could not open the folder", "Não foi possível abrir a pasta") } else { tr!("The search failed", "A busca falhou") };
+            if widgets::error_state(ui, title, &error, tr!("Try again", "Tentar de novo"), !self.listing) {
+                self.start_listing(true);
+            }
+            return;
+        }
         if self.view.is_empty() && !self.listing && self.next_page.is_some() && self.loads_by_scrolling() {
             self.load_more(1); // a page may have nothing to show
         }
-        if self.view.is_empty() && !self.listing {
+        if self.view.is_empty() && self.awaiting_list && !held && self.searched.is_empty() {
+            if self.listing_is_slow() {
+                widgets::loading_state(ui, tr!("Loading…", "Carregando…"));
+            }
+            return;
+        }
+        let settled = held || !self.listing || (!self.awaiting_list && self.next_page.is_none());
+        if self.view.is_empty() && settled {
             if !self.filter.is_empty() {
-                widgets::empty_state(ui, icon::MAGNIFYING_GLASS, &format!("Nenhum resultado para \"{}\"", self.filter), "");
+                widgets::empty_state(ui, icon::MAGNIFYING_GLASS, &trf!("No results for \"{}\"", "Nenhum resultado para \"{}\"", self.filter), "");
             } else if self.in_trash() {
-                widgets::empty_state(ui, icon::TRASH, "A Lixeira está vazia", "Itens apagados ficam aqui até você esvaziar a Lixeira.");
+                widgets::empty_state(ui, icon::TRASH, tr!("The Trash is empty", "A Lixeira está vazia"), tr!("Deleted items stay here until you empty the Trash.", "Itens apagados ficam aqui até você esvaziar a Lixeira."));
             } else {
-                widgets::empty_state(ui, icon::FOLDER_OPEN, "Pasta vazia", if self.read_only() { "" } else { "Arraste arquivos para cá ou clique em Enviar." });
+                widgets::empty_state(ui, icon::FOLDER_OPEN, tr!("Empty folder", "Pasta vazia"), if self.read_only() { "" } else { tr!("Drag files here or click Upload.", "Arraste arquivos para cá ou clique em Enviar.") });
             }
             // Right-click on empty space still offers the folder actions.
             let resp = ui.interact(ui.max_rect(), ui.scope_id().with("empty_bg"), Sense::click());
@@ -80,7 +116,7 @@ impl App {
         let n = self.view.len();
         let sort = self.sort;
         let table_x = ui.available_rect_before_wrap().x_range();
-        let list_focused_color = p.selection;
+        let list_focused_color = p.selection.gamma_multiply(ui.opacity());
         let mut rename_done: Option<bool> = None;
         let mut last_visible = 0;
         let deep = self.deep_search();
@@ -128,29 +164,32 @@ impl App {
             .column(Column::initial(90.0).at_least(60.0))
             .column(Column::initial(150.0).at_least(70.0).clip(true))
             .animate_scrolling(false);
+        if let Some(offset) = self.scroll_start.take() {
+            table = table.vertical_scroll_offset(offset);
+        }
         if let Some(row) = self.scroll_to.take() {
             table = table.scroll_to_row(row, None);
         }
-        table
+        let out = table
             .header(24.0, |mut h| {
                 h.col(|ui| {
                     ui.add_space(30.0);
-                    if header(ui, "Nome", SortColumn::Name, false) {
+                    if header(ui, tr!("Name", "Nome"), SortColumn::Name, false) {
                         sort_by = Some(SortColumn::Name);
                     }
                 });
                 h.col(|ui| {
-                    if header(ui, if in_trash { "Data em que foi apagado" } else { "Data de modificação" }, SortColumn::Modified, false) {
+                    if header(ui, if in_trash { tr!("Date deleted", "Data em que foi apagado") } else { tr!("Date modified", "Data de modificação") }, SortColumn::Modified, false) {
                         sort_by = Some(SortColumn::Modified);
                     }
                 });
                 h.col(|ui| {
-                    if header(ui, "Tamanho", SortColumn::Size, true) {
+                    if header(ui, tr!("Size", "Tamanho"), SortColumn::Size, true) {
                         sort_by = Some(SortColumn::Size);
                     }
                 });
                 h.col(|ui| {
-                    if header(ui, if deep { "Local" } else { "Tipo" }, SortColumn::Kind, false) {
+                    if header(ui, if deep { tr!("Location", "Local") } else { tr!("Kind", "Tipo") }, SortColumn::Kind, false) {
                         sort_by = Some(SortColumn::Kind);
                     }
                 });
@@ -266,6 +305,9 @@ impl App {
                 });
             });
 
+        self.list_scroll = out.state.clamped_offset().y;
+        // Before the actions, which may open another folder.
+        self.scrolled_to(last_visible);
         if let Some(col) = sort_by {
             if self.sort.0 == col {
                 self.sort.1 = !self.sort.1;
@@ -275,7 +317,6 @@ impl App {
             self.view_dirty = true;
         }
         self.run_item_actions(ui, actions, rename_done);
-        self.scrolled_to(last_visible);
 
         // Click on empty space below the rows clears the selection.
         let rest = ui.available_rect_before_wrap();

@@ -15,6 +15,7 @@ use aws_sdk_s3::Client;
 use aws_sdk_s3::config::{
     BehaviorVersion, Credentials, Region, RequestChecksumCalculation, ResponseChecksumValidation,
 };
+use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::primitives::DateTime as AwsDateTime;
 use chrono::{DateTime, Utc};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -27,10 +28,38 @@ pub trait S3Ctx<T> {
     fn s3(self) -> Result<T>;
 }
 
-impl<T, E: std::error::Error + Send + Sync + 'static> S3Ctx<T> for std::result::Result<T, E> {
+impl<T, E> S3Ctx<T> for std::result::Result<T, SdkError<E>>
+where
+    E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
+{
     fn s3(self) -> Result<T> {
-        self.map_err(|e| anyhow!("{}", aws_sdk_s3::error::DisplayErrorContext(&e)))
+        self.map_err(|e| anyhow!(readable(&e)))
     }
+}
+
+/// What the service answered or, without an answer, every cause in the chain.
+fn readable<E>(error: &SdkError<E>) -> String
+where
+    E: ProvideErrorMetadata + std::error::Error + 'static,
+{
+    if let Some(answer) = error.raw_response() {
+        // Some answers have no body (to HEAD requests, for one), only a status.
+        let status = answer.status().as_u16();
+        return match (error.message(), error.code()) {
+            (Some(message), Some(code)) => format!("{message} ({code})"),
+            (Some(text), None) | (None, Some(text)) => format!("{text} (HTTP {status})"),
+            (None, None) => format!("HTTP {status}"),
+        };
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for e in std::iter::successors(Some(error as &dyn std::error::Error), |e| e.source()) {
+        let text = e.to_string();
+        // Wrappers often repeat the text of what they wrap.
+        if !parts.last().is_some_and(|last| last.contains(&text)) {
+            parts.push(text);
+        }
+    }
+    parts.join(": ")
 }
 
 pub fn to_chrono(d: Option<&AwsDateTime>) -> Option<DateTime<Utc>> {
@@ -96,6 +125,8 @@ pub struct ObjectProps {
 #[derive(Clone, Debug)]
 pub struct GrantInfo {
     pub grantee: String,
+    /// Granted to everyone.
+    pub public: bool,
     pub permission: String,
 }
 
@@ -190,7 +221,7 @@ impl Session {
     /// a read-only account is safe even if the interface misses a case.
     fn ensure_writable(&self) -> Result<()> {
         if self.read_only() {
-            return Err(anyhow!("esta conta está em modo somente leitura"));
+            return Err(anyhow!(tr!("this account is read-only", "esta conta está em modo somente leitura")));
         }
         Ok(())
     }

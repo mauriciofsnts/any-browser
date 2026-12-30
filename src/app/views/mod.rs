@@ -14,7 +14,24 @@ use crate::ui::widgets;
 use eframe::egui::{self, Align, Layout, RichText, Stroke, Ui};
 use std::time::{Duration, Instant};
 
+/// How long the list being left stays as it was before it starts to fade.
+const FADE_DELAY: Duration = Duration::from_millis(200);
+const FADE_TIME: Duration = Duration::from_millis(200);
+const FADED_OPACITY: f32 = 0.45;
+
 impl App {
+    /// Makes `ui` inert, fading it only when the wait is long enough to notice.
+    fn fade_held_list(&self, ui: &mut Ui, elapsed: Duration) {
+        let t = (elapsed.saturating_sub(FADE_DELAY).as_secs_f32() / FADE_TIME.as_secs_f32()).min(1.0);
+        if elapsed < FADE_DELAY {
+            ui.ctx().request_repaint_after(FADE_DELAY - elapsed);
+        } else if t < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        ui.visuals_mut().disabled_alpha = egui::lerp(1.0..=FADED_OPACITY, t);
+        ui.disable();
+    }
+
     /// Shown while no account is connected but some are saved.
     fn disconnected_state(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui.ctx());
@@ -24,14 +41,14 @@ impl App {
             ui.add_space((ui.available_height() * 0.30).max(20.0));
             widgets::big_icon(ui, icon::CLOUD_SLASH, 52.0, p.tertiary);
             ui.add_space(6.0);
-            ui.label(RichText::new("Nenhuma conta conectada").font(theme::semibold(17.0)).color(p.text));
-            ui.label(RichText::new("Escolha uma conta na barra lateral para ver os buckets.").color(p.secondary));
+            ui.label(RichText::new(tr!("No account connected", "Nenhuma conta conectada")).font(theme::semibold(17.0)).color(p.text));
+            ui.label(RichText::new(tr!("Choose an account in the sidebar to see its buckets.", "Escolha uma conta na barra lateral para ver os buckets.")).color(p.secondary));
             ui.add_space(12.0);
             if let Some(i) = last {
-                reconnect = widgets::primary_button(ui, &format!("Reconectar a \"{}\"", self.accounts[i].name), true).clicked();
+                reconnect = widgets::primary_button(ui, &trf!("Reconnect to \"{}\"", "Reconectar a \"{}\"", self.accounts[i].name), true).clicked();
                 ui.add_space(4.0);
             }
-            manage = widgets::secondary_button(ui, "Gerenciar contas…").clicked();
+            manage = widgets::secondary_button(ui, tr!("Manage accounts…", "Gerenciar contas…")).clicked();
         });
         if reconnect {
             self.reconnect();
@@ -50,15 +67,15 @@ impl App {
         let p = theme::palette(ui.ctx());
         let n = group_digits(self.entries.len() as u64);
         let (text, button) = if self.next_page.is_none() {
-            ("A lista pode estar desatualizada.".to_string(), None)
+            (tr!("The list may be out of date.", "A lista pode estar desatualizada.").to_string(), None)
         } else if searching {
-            ("A busca parou antes do fim do bucket para limitar o custo.".to_string(), Some("Continuar busca"))
+            (tr!("The search stopped before the end of the bucket to limit the cost.", "A busca parou antes do fim do bucket para limitar o custo.").to_string(), Some(tr!("Keep searching", "Continuar busca")))
         } else if !self.filter.is_empty() {
-            (format!("Filtrando só os {n} itens carregados."), Some("Carregar tudo"))
+            (trf!("Filtering only the {n} items loaded.", "Filtrando só os {n} itens carregados."), Some(tr!("Load all", "Carregar tudo")))
         } else if self.sort != (SortColumn::Name, true) {
-            (format!("Ordenando só os {n} itens carregados."), Some("Carregar tudo"))
+            (trf!("Sorting only the {n} items loaded.", "Ordenando só os {n} itens carregados."), Some(tr!("Load all", "Carregar tudo")))
         } else {
-            (format!("{n} itens carregados. Role para ver mais."), Some("Carregar tudo"))
+            (trf!("{n} items loaded. Scroll to see more.", "{n} itens carregados. Role para ver mais."), Some(tr!("Load all", "Carregar tudo")))
         };
         let (mut more, mut refresh) = (false, false);
         ui.horizontal(|ui| {
@@ -70,11 +87,11 @@ impl App {
                 if let Some(b) = button {
                     more = ui
                         .add_enabled(!self.listing, egui::Button::new(b).small())
-                        .on_hover_text("Cada 1.000 itens são uma requisição cobrada pelo serviço.")
+                        .on_hover_text(tr!("Every 1,000 items are one request billed by the service.", "Cada 1.000 itens são uma requisição cobrada pelo serviço."))
                         .clicked();
                 }
                 if self.stale {
-                    refresh = ui.add_enabled(!self.listing, egui::Button::new("Atualizar").small()).clicked();
+                    refresh = ui.add_enabled(!self.listing, egui::Button::new(tr!("Refresh", "Atualizar")).small()).clicked();
                 }
             });
         });
@@ -94,11 +111,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(36.0);
             ui.add_space(14.0);
-            ui.label(RichText::new("Lixeira").font(theme::semibold(13.0)).color(p.text));
-            ui.label(RichText::new("Itens apagados deste bucket ficam aqui até você esvaziar a Lixeira.").color(p.secondary));
+            ui.label(RichText::new(tr!("Trash", "Lixeira")).font(theme::semibold(13.0)).color(p.text));
+            ui.label(RichText::new(tr!("Items deleted from this bucket stay here until you empty the Trash.", "Itens apagados deste bucket ficam aqui até você esvaziar a Lixeira.")).color(p.secondary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
-                empty = ui.add_enabled(!self.entries.is_empty() && !self.read_only(), egui::Button::new("Esvaziar")).clicked();
+                empty = ui.add_enabled(!self.entries.is_empty() && !self.read_only(), egui::Button::new(tr!("Empty", "Esvaziar"))).clicked();
             });
         });
         let r = ui.available_rect_before_wrap();
@@ -117,16 +134,16 @@ impl App {
         if at_root && scope == SearchScope::Subfolders {
             scope = SearchScope::Bucket;
         }
-        let bucket_label = format!("Todo o \"{bucket}\"");
-        let mut options = vec![(SearchScope::Folder, "Esta pasta")];
+        let bucket_label = trf!("All of \"{bucket}\"", "Todo o \"{bucket}\"");
+        let mut options = vec![(SearchScope::Folder, tr!("This folder", "Esta pasta"))];
         if !at_root {
-            options.push((SearchScope::Subfolders, "Esta pasta e subpastas"));
+            options.push((SearchScope::Subfolders, tr!("This folder and subfolders", "Esta pasta e subpastas")));
         }
         options.push((SearchScope::Bucket, bucket_label.as_str()));
         ui.horizontal(|ui| {
             ui.set_height(36.0);
             ui.add_space(12.0);
-            ui.label(RichText::new("Buscar em:").color(p.secondary));
+            ui.label(RichText::new(tr!("Search in:", "Buscar em:")).color(p.secondary));
             ui.add_space(4.0);
             if widgets::segmented(ui, &mut scope, &options) {
                 self.set_search_scope(scope);
@@ -135,11 +152,11 @@ impl App {
                 ui.add_space(14.0);
                 if self.deep_search() {
                     if self.listing || self.search_due.is_some() {
-                        ui.label(RichText::new("Buscando…").color(p.secondary));
+                        ui.label(RichText::new(tr!("Searching…", "Buscando…")).color(p.secondary));
                         ui.add(egui::Spinner::new().size(12.0).color(p.tertiary));
                     } else {
                         let n = self.view.len();
-                        let text = if n == 1 { "1 resultado".to_string() } else { format!("{} resultados", group_digits(n as u64)) };
+                        let text = if n == 1 { tr!("1 result", "1 resultado").to_string() } else { trf!("{} results", "{} resultados", group_digits(n as u64)) };
                         ui.label(RichText::new(text).color(p.secondary));
                     }
                 }
@@ -151,6 +168,11 @@ impl App {
 
     /// What clicks on items asked for, in any of the views.
     fn run_item_actions(&mut self, ui: &mut Ui, actions: Vec<ItemAction>, rename_done: Option<bool>) {
+        if !ui.is_enabled() {
+            // A rename waiting for its delay was for an item of the list being left.
+            ui.ctx().data_mut(|d| d.remove::<(usize, f64)>(egui::Id::unique("pending_rename")));
+            return;
+        }
         if let Some(commit) = rename_done {
             if commit {
                 self.commit_rename();

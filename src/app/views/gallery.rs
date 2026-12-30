@@ -113,7 +113,7 @@ impl App {
             painter.text(pos2(caption_rect.center().x, caption_rect.top() + 10.0), Align2::CENTER_CENTER, &e.name, theme::semibold(14.0), p.text);
         }
         let detail = if e.is_dir {
-            "Pasta".to_string()
+            tr!("Folder", "Pasta").to_string()
         } else {
             format!("{} — {}", file_kind::kind_label(&e.name, false), fmt_size(e.size))
         };
@@ -124,7 +124,11 @@ impl App {
         let mut actions = Vec::new();
         let scroll_to = self.scroll_to.take();
         ui.scope_builder(egui::UiBuilder::new().max_rect(strip_rect.shrink2(vec2(12.0, 0.0))), |ui| {
-            egui::ScrollArea::horizontal().id_salt("gallery_strip").auto_shrink([false, false]).show(ui, |ui| {
+            let mut strip = egui::ScrollArea::horizontal().id_salt("gallery_strip").auto_shrink([false, false]);
+            if self.scroll_start.take().is_some() {
+                strip = strip.horizontal_scroll_offset(0.0);
+            }
+            strip.show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for vi in 0..self.view.len() {

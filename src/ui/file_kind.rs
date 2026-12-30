@@ -28,34 +28,34 @@ pub fn file_glyph(name: &str) -> (&'static str, Option<Color32>) {
 
 pub fn kind_label(name: &str, is_dir: bool) -> String {
     if is_dir {
-        return "Pasta".into();
+        return tr!("Folder", "Pasta").into();
     }
     let ext = match name.rsplit_once('.') {
         Some((_, e)) if !e.is_empty() && e.len() <= 8 => e.to_ascii_lowercase(),
-        _ => return "Documento".into(),
+        _ => return tr!("Document", "Documento").into(),
     };
     let known = match ext.as_str() {
-        "png" => "Imagem PNG",
-        "jpg" | "jpeg" => "Imagem JPEG",
-        "gif" => "Imagem GIF",
-        "webp" => "Imagem WebP",
-        "svg" => "Imagem SVG",
-        "pdf" => "Documento PDF",
-        "txt" => "Texto simples",
+        "png" => tr!("PNG image", "Imagem PNG"),
+        "jpg" | "jpeg" => tr!("JPEG image", "Imagem JPEG"),
+        "gif" => tr!("GIF image", "Imagem GIF"),
+        "webp" => tr!("WebP image", "Imagem WebP"),
+        "svg" => tr!("SVG image", "Imagem SVG"),
+        "pdf" => tr!("PDF document", "Documento PDF"),
+        "txt" => tr!("Plain text", "Texto simples"),
         "md" => "Markdown",
         "json" => "JSON",
         "csv" => "CSV",
-        "html" | "htm" => "Página HTML",
-        "zip" => "Arquivo ZIP",
-        "gz" | "tgz" => "Arquivo gzip",
-        "mp4" => "Vídeo MPEG-4",
-        "mov" => "Vídeo QuickTime",
-        "mp3" => "Áudio MP3",
-        "wav" => "Áudio WAV",
+        "html" | "htm" => tr!("HTML page", "Página HTML"),
+        "zip" => tr!("ZIP archive", "Arquivo ZIP"),
+        "gz" | "tgz" => tr!("gzip archive", "Arquivo gzip"),
+        "mp4" => tr!("MPEG-4 video", "Vídeo MPEG-4"),
+        "mov" => tr!("QuickTime video", "Vídeo QuickTime"),
+        "mp3" => tr!("MP3 audio", "Áudio MP3"),
+        "wav" => tr!("WAV audio", "Áudio WAV"),
         _ => "",
     };
     if known.is_empty() {
-        format!("Documento {}", ext.to_uppercase())
+        trf!("{} document", "Documento {}", ext.to_uppercase())
     } else {
         known.into()
     }

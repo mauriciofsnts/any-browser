@@ -199,5 +199,5 @@ impl Transfer {
 }
 
 fn stopped() -> anyhow::Error {
-    anyhow!("interrompido")
+    anyhow!(tr!("interrupted", "interrompido"))
 }

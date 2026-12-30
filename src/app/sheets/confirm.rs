@@ -42,7 +42,7 @@ impl App {
                 }
                 self.job(true, false, async move {
                     session.delete_keys(&bucket, &[trash::PREFIX.to_string()]).await?;
-                    Ok("Lixeira esvaziada".into())
+                    Ok(tr!("Trash emptied", "Lixeira esvaziada").into())
                 });
             }
             ConfirmAction::DeleteKeys { bucket, keys } => {
@@ -57,12 +57,13 @@ impl App {
                 self.job(true, false, async move {
                     let n = session.delete_keys(&bucket, &keys).await?;
                     Ok(match n {
-                        1 => "1 item apagado".into(),
-                        n => format!("{n} itens apagados"),
+                        1 => tr!("1 item deleted", "1 item apagado").into(),
+                        n => trf!("{n} items deleted", "{n} itens apagados"),
                     })
                 });
             }
             ConfirmAction::DeleteBucket(name) => {
+                self.visited.forget_bucket(&name);
                 if self.bucket.as_deref() == Some(name.as_str()) {
                     self.bucket = None;
                     self.entries.clear();
@@ -71,7 +72,7 @@ impl App {
                 }
                 self.job(false, true, async move {
                     session.delete_bucket(&name).await?;
-                    Ok(format!("Bucket \"{name}\" apagado"))
+                    Ok(trf!("Bucket \"{name}\" deleted", "Bucket \"{name}\" apagado"))
                 });
             }
             ConfirmAction::DeleteVersion { bucket, key, version } => {
@@ -87,7 +88,7 @@ impl App {
                     });
                     ctx.request_repaint();
                     r?;
-                    Ok("Versão apagada".to_string())
+                    Ok(tr!("Version deleted", "Versão apagada").to_string())
                 });
             }
             ConfirmAction::RunSync => self.run_sync(),

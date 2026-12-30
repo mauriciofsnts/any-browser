@@ -14,12 +14,14 @@ mod sheets;
 mod state;
 mod tabs;
 mod views;
+mod visited;
 
 use crate::core::accounts::{self, Account, AccountKind};
 use crate::core::s3::{BucketInfo, Entry, GrantInfo, ObjectProps, Session, VersionInfo};
 use crate::core::sync::Action;
 use crate::core::transfer::{self, Direction, Manager, Status};
 use crate::core::trash;
+use crate::i18n::{self, Lang};
 use crate::ui::theme;
 use crate::ui::widgets::Toasts;
 use anyhow::Result;
@@ -27,7 +29,7 @@ use demo::Demo;
 use eframe::egui::{self, Margin, Stroke, Ui};
 use preview::{THUMB_DOWNLOADS, preview_from_bytes};
 use state::{
-    AccountsSheet, Clip, Confirm, Input, Inspector, PreviewContent, QuickLook, Rename, SearchScope,
+    AccountsSheet, Clip, Confirm, HeldList, Input, Inspector, PreviewContent, QuickLook, Rename, SearchScope,
     ShareSheet, SortColumn, SyncSheet, TabState, Thumb, UiState, UndoOp, ViewMode,
     ui_state_path,
 };
@@ -37,6 +39,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
+use visited::Visited;
 
 enum Msg {
     Buckets(u64, Result<Vec<BucketInfo>>),
@@ -80,6 +83,7 @@ pub struct App {
     prefix: String,
     entries: Vec<Entry>,
     listing: bool,
+    listing_since: Instant,
     list_generation: u64,
     filter: String,
     sort: (SortColumn, bool),
@@ -107,6 +111,9 @@ pub struct App {
     next_page: Option<String>,
     /// Loading more failed: wait for the user instead of trying every frame.
     more_failed: bool,
+    /// Why the open folder or search has nothing to show. Stays while trying
+    /// again, until there is an answer.
+    list_error: Option<String>,
     /// Something changed, but the list is too long to fetch again by itself.
     stale: bool,
     /// An item to select that may be beyond the first page.
@@ -117,6 +124,15 @@ pub struct App {
     /// A refresh is running: the first page replaces the list instead of
     /// clearing it up front, so the list does not flash.
     replace_on_page: bool,
+    /// The list being left, still on screen while the next one loads.
+    outgoing: Option<HeldList>,
+    visited: Visited,
+    /// Loading a list with nothing of it to show yet.
+    awaiting_list: bool,
+    /// Where to scroll the next list drawn, when it is not the one before.
+    scroll_start: Option<f32>,
+    /// Scroll position of the list view in the last frame.
+    list_scroll: f32,
 
     view_mode: ViewMode,
     /// Items per row in the icon view (for the arrow keys).
@@ -127,6 +143,8 @@ pub struct App {
     thumb_limit: Arc<tokio::sync::Semaphore>,
     /// Off: images show the icon of their type and are not downloaded for it.
     show_thumbnails: bool,
+    /// `None` follows the system.
+    language: Option<Lang>,
     /// The big preview in the gallery view, and the item waiting to load.
     gallery: Option<QuickLook>,
     gallery_pending: Option<(String, Instant)>,
@@ -183,14 +201,17 @@ impl App {
             store,
         );
 
-        let (accounts, load_error) = match accounts::load() {
-            Ok(a) => (a, None),
-            Err(e) => (Vec::new(), Some(format!("Não foi possível ler as contas: {e:#}"))),
-        };
         let state: UiState = std::fs::read_to_string(ui_state_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let language = state.language.as_deref().and_then(Lang::from_locale);
+        i18n::set_lang(language.unwrap_or_else(Lang::system));
+
+        let (accounts, load_error) = match accounts::load() {
+            Ok(a) => (a, None),
+            Err(e) => (Vec::new(), Some(trf!("Could not read the accounts: {e:#}", "Não foi possível ler as contas: {e:#}"))),
+        };
 
         let mut app = App {
             rt,
@@ -212,6 +233,7 @@ impl App {
             prefix: String::new(),
             entries: Vec::new(),
             listing: false,
+            listing_since: Instant::now(),
             list_generation: 0,
             filter: String::new(),
             sort: (SortColumn::Name, true),
@@ -234,11 +256,17 @@ impl App {
             search_due: None,
             next_page: None,
             more_failed: false,
+            list_error: None,
             stale: false,
             reveal_key: None,
             list_task: None,
             searched: String::new(),
             replace_on_page: false,
+            outgoing: None,
+            visited: Visited::default(),
+            awaiting_list: false,
+            scroll_start: None,
+            list_scroll: 0.0,
             view_mode: match state.view {
                 1 => ViewMode::Icons,
                 2 => ViewMode::Gallery,
@@ -249,6 +277,7 @@ impl App {
             thumbs: std::collections::HashMap::new(),
             thumb_limit: Arc::new(tokio::sync::Semaphore::new(THUMB_DOWNLOADS)),
             show_thumbnails: state.show_thumbnails,
+            language,
             gallery: None,
             gallery_pending: None,
             tabs: vec![None],
@@ -299,6 +328,9 @@ impl App {
                     step: 0,
                     at: Instant::now(),
                 });
+                if let Some(lang) = env("ANYBROWSER_LANG").and_then(|l| Lang::from_locale(&l)) {
+                    app.set_language(Some(lang));
+                }
                 match env("ANYBROWSER_THEME").as_deref() {
                     Some("dark") => app.ctx.set_theme(egui::Theme::Dark),
                     Some("light") => app.ctx.set_theme(egui::Theme::Light),
@@ -317,9 +349,9 @@ impl App {
             .restore(|id| list.iter().find(|a| a.id == id).map(|a| Session::new(a.clone())));
         if resumed > 0 {
             app.toast_info(if resumed == 1 {
-                "1 transferência da última sessão foi retomada".to_string()
+                tr!("1 transfer from the last session was resumed", "1 transferência da última sessão foi retomada").to_string()
             } else {
-                format!("{resumed} transferências da última sessão foram retomadas")
+                trf!("{resumed} transfers from the last session were resumed", "{resumed} transferências da última sessão foram retomadas")
             });
         }
         let index = state
@@ -343,11 +375,19 @@ impl App {
             show_inspector: self.show_inspector,
             show_thumbnails: self.show_thumbnails,
             view: self.view_mode as u8,
+            language: self.language.map(|l| l.code().to_string()),
         };
         if let Ok(text) = serde_json::to_string(&state) {
             let _ = std::fs::create_dir_all(accounts::config_dir());
             let _ = std::fs::write(ui_state_path(), text);
         }
+    }
+
+    fn set_language(&mut self, language: Option<Lang>) {
+        self.language = language;
+        i18n::set_lang(language.unwrap_or_else(Lang::system));
+        self.view_dirty = true; // the kinds of files sort by their names
+        self.save_ui_state();
     }
 
     fn spawn(&self, fut: impl Future<Output = Msg> + Send + 'static) -> tokio::task::AbortHandle {
@@ -414,13 +454,15 @@ impl App {
                         }
                         Err(e) => {
                             self.connection_error = Some(format!("{e:#}"));
-                            self.toast_error(format!("Não foi possível listar os buckets. {e:#}"));
+                            self.toast_error(trf!("Could not list the buckets. {e:#}", "Não foi possível listar os buckets. {e:#}"));
                         }
                     }
                 }
                 Msg::ListPage { generation, mut entries, next } => {
                     if generation == self.list_generation {
                         self.next_page = next;
+                        let cursor_key = self.cursor_key();
+                        let replaced = self.replace_on_page;
                         if !self.replace_on_page {
                             // An item just created may already be in the list.
                             let known: HashSet<&str> = self.entries.iter().map(|e| e.key.as_str()).collect();
@@ -439,21 +481,37 @@ impl App {
                                 Some(e)
                             }
                         }));
+                        if replaced && !self.replace_on_page {
+                            // The old positions mean nothing in the new list.
+                            let i = cursor_key.and_then(|k| self.entries.iter().position(|e| e.key == k));
+                            self.cursor = i.map(|_| 0);
+                            self.view = i.into_iter().collect();
+                        }
                         self.view_dirty = true;
+                        // An empty page is not worth showing: the end of the
+                        // listing tells whether the folder is empty.
+                        if !self.entries.is_empty() {
+                            self.list_error = None;
+                            self.drop_outgoing();
+                        }
                     }
                 }
                 Msg::ListDone { generation, result } => {
                     if generation == self.list_generation {
                         self.listing = false;
+                        self.awaiting_list = false;
+                        self.drop_outgoing();
                         self.view_dirty = true;
                         if std::mem::take(&mut self.replace_on_page) && (result.is_ok() || !self.searched.is_empty()) {
                             self.entries.clear();
                         }
                         self.more_failed = result.is_err();
+                        self.list_error = None;
                         match result {
                             Ok(()) => {}
-                            Err(e) if !self.searched.is_empty() => self.toast_error(format!("A busca falhou. {e:#}")),
-                            Err(e) => self.toast_error(format!("Não foi possível abrir a pasta. {e:#}")),
+                            Err(e) if self.entries.is_empty() => self.list_error = Some(format!("{e:#}")),
+                            Err(e) if !self.searched.is_empty() => self.toast_error(trf!("The search failed. {e:#}", "A busca falhou. {e:#}")),
+                            Err(e) => self.toast_error(trf!("Could not open the folder. {e:#}", "Não foi possível abrir a pasta. {e:#}")),
                         }
                     }
                 }
@@ -476,6 +534,7 @@ impl App {
                         Err(e) => self.toast_error(format!("{e:#}")),
                     }
                     if refresh {
+                        self.visited.forget_long();
                         self.auto_refresh();
                     }
                     if refresh_buckets {
@@ -485,17 +544,20 @@ impl App {
                 Msg::TransferFinished { bucket, key, open, failed, uploaded } => {
                     if let Some(path) = open {
                         if let Err(e) = open::that_detached(&path) {
-                            self.toast_error(format!("Não foi possível abrir o arquivo: {e}"));
+                            self.toast_error(trf!("Could not open the file: {e}", "Não foi possível abrir o arquivo: {e}"));
                         }
                     }
                     if let Some(e) = failed {
                         let name = key.rsplit('/').next().unwrap_or(&key).to_string();
-                        self.toast_error(format!("Falha ao transferir \"{name}\": {e}"));
+                        self.toast_error(trf!("Could not transfer \"{name}\": {e}", "Falha ao transferir \"{name}\": {e}"));
                     }
                     let parent = match key.rfind('/') {
                         Some(i) => &key[..=i],
                         None => "",
                     };
+                    if uploaded {
+                        self.visited.forget_long();
+                    }
                     // Only an upload changes what is in the bucket.
                     if uploaded
                         && self.bucket.as_deref() == Some(bucket.as_str())
@@ -511,9 +573,9 @@ impl App {
                     if let Some(d) = &mut self.accounts_sheet {
                         d.testing = false;
                         d.test_result = Some(match result {
-                            Ok(0) => Ok("Conectado. Nenhum bucket ainda.".into()),
-                            Ok(1) => Ok("Conectado. 1 bucket encontrado.".into()),
-                            Ok(n) => Ok(format!("Conectado. {n} buckets encontrados.")),
+                            Ok(0) => Ok(tr!("Connected. No buckets yet.", "Conectado. Nenhum bucket ainda.").into()),
+                            Ok(1) => Ok(tr!("Connected. 1 bucket found.", "Conectado. 1 bucket encontrado.").into()),
+                            Ok(n) => Ok(trf!("Connected. {n} buckets found.", "Conectado. {n} buckets encontrados.")),
                             Err(e) => Err(format!("{e:#}")),
                         });
                     }
@@ -536,7 +598,7 @@ impl App {
                         i.acl_loading = false;
                         i.acl = Some(match result {
                             Ok(acl) => acl,
-                            Err(e) => (format!("Indisponível: {e:#}"), Vec::new()),
+                            Err(e) => (trf!("Unavailable: {e:#}", "Indisponível: {e:#}"), Vec::new()),
                         });
                     }
                 }
@@ -548,7 +610,7 @@ impl App {
                             Ok(v) => i.versions = Some(v),
                             Err(e) => {
                                 i.versions = Some(Vec::new());
-                                i.error = Some(format!("Versões: {e:#}"));
+                                i.error = Some(trf!("Versions: {e:#}", "Versões: {e:#}"));
                             }
                         }
                     }
@@ -587,7 +649,7 @@ impl App {
                         .map(|q| q.name.clone());
                     if let Some(name) = name {
                         let content = match result {
-                            Err(e) => PreviewContent::None(format!("Não foi possível carregar: {e:#}")),
+                            Err(e) => PreviewContent::None(trf!("Could not load: {e:#}", "Não foi possível carregar: {e:#}")),
                             Ok((bytes, total)) => preview_from_bytes(&ctx, &name, bytes, total, counter),
                         };
                         for q in [&mut self.quicklook, &mut self.gallery].into_iter().flatten() {

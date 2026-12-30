@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
-description = "Cliente desktop rápido para Amazon S3 e serviços compatíveis, com interface nativa em Rust"
+description = "Fast desktop client for Amazon S3 and compatible services, with a native interface in Rust"
 readme = "README.md"
 keywords = ["s3", "minio", "r2", "storage", "gui"]
 categories = ["gui", "filesystem", "network-programming"]
@@ -24,6 +24,7 @@ percent-encoding = "2.3.2"
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sys-locale = "0.3.2"
 tokio = { version = "1.55.0", features = ["full"] }
 
 [profile.release]
@@ -39,7 +40,7 @@ priority = "optional"
 # egui opens most of these with dlopen, so they cannot be detected automatically.
 depends = "libc6 (>= 2.34), libgcc-s1, libegl1, libgl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2"
 recommends = "xdg-desktop-portal, gnome-keyring | kwalletmanager"
-extended-description = "Cliente desktop para Amazon S3, MinIO, Cloudflare R2 e outros serviços compatíveis, com interface nativa."
+extended-description = "Desktop client for Amazon S3, MinIO, Cloudflare R2 and other compatible services, with a native interface."
 assets = [
   ["target/release/any-browser", "usr/bin/", "755"],
   ["assets/any-browser.desktop", "usr/share/applications/", "644"],

@@ -33,7 +33,7 @@ impl App {
                 let name = value.clone();
                 self.job(false, true, async move {
                     session.create_bucket(&name).await?;
-                    Ok(format!("Bucket \"{name}\" criado"))
+                    Ok(trf!("Bucket \"{name}\" created", "Bucket \"{name}\" criado"))
                 });
             }
             InputAction::NewFolder => {

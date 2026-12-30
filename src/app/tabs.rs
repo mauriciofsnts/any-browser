@@ -36,6 +36,11 @@ impl App {
         self.stop_listing();
         self.more_failed = false;
         self.replace_on_page = false;
+        if let Some(left) = self.outgoing.take() {
+            self.visited.remember(left);
+        }
+        self.awaiting_list = false;
+        self.list_error = None;
         self.search_due = None;
         self.searched.clear();
         self.next_page = t.next_page;
@@ -62,6 +67,8 @@ impl App {
             self.start_listing(true);
         } else if self.bucket.is_some() {
             self.auto_refresh();
+            // A tab left before its folder loaded has nothing to show either.
+            self.awaiting_list |= self.listing && self.entries.is_empty();
         }
     }
 
@@ -128,12 +135,12 @@ impl App {
             Some(t) => (t.bucket.clone(), t.prefix.clone(), t.filter.clone()),
         };
         let title = if !filter.is_empty() {
-            format!("Buscando \"{filter}\"")
+            trf!("Searching \"{filter}\"", "Buscando \"{filter}\"")
         } else {
             match &bucket {
                 None => "Any Browser".to_string(),
                 Some(b) if prefix.is_empty() => b.clone(),
-                Some(_) if prefix == trash::PREFIX => "Lixeira".to_string(),
+                Some(_) if prefix == trash::PREFIX => tr!("Trash", "Lixeira").to_string(),
                 Some(_) => prefix.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string(),
             }
         };
@@ -188,7 +195,7 @@ impl App {
                 if resp.hovered() || cresp.hovered() {
                     ui.painter().text(cr.center(), Align2::CENTER_CENTER, icon::X, theme::ic(11.0), p.secondary);
                 }
-                if cresp.on_hover_text(format!("Fechar aba  {}", sc(true, false, "W"))).clicked() {
+                if cresp.on_hover_text(trf!("Close tab  {}", "Fechar aba  {}", sc(true, false, "W"))).clicked() {
                     close = Some(i);
                 }
             }
@@ -213,7 +220,7 @@ impl App {
             ui.painter().rect_filled(pr.shrink(4.0), CornerRadius::same(5), p.hover);
         }
         ui.painter().text(pr.center(), Align2::CENTER_CENTER, icon::PLUS, theme::ic(14.0), p.secondary);
-        if presp.on_hover_text(format!("Nova aba  {}", sc(true, false, "T"))).clicked() {
+        if presp.on_hover_text(trf!("New tab  {}", "Nova aba  {}", sc(true, false, "T"))).clicked() {
             self.new_tab(None);
         }
         ui.painter().hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0, p.separator));

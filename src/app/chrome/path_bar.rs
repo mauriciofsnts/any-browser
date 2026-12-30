@@ -45,7 +45,7 @@ impl App {
                     acc.push('/');
                     ui.label(RichText::new(icon::CARET_RIGHT).font(theme::ic(10.0)).color(p.tertiary));
                     let r = if acc == trash::PREFIX {
-                        crumb(ui, icon::TRASH, theme::ic(12.0), p.secondary, "Lixeira")
+                        crumb(ui, icon::TRASH, theme::ic(12.0), p.secondary, tr!("Trash", "Lixeira"))
                     } else {
                         crumb(ui, egui_phosphor::fill::FOLDER, theme::icon_fill(12.0), p.folder, seg)
                     };
@@ -60,24 +60,8 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(10.0);
                 if self.bucket.is_some() {
-                    let n = self.view.len();
-                    let total: u64 = self.view.iter().map(|&i| self.entries[i].size).sum();
-                    let more = if self.next_page.is_some() { "+" } else { "" };
-                    let items = if n == 1 && more.is_empty() { "1 item".to_string() } else { format!("{n}{more} itens") };
-                    let text = if self.in_trash() {
-                        // Sizes are not known in the trash listing.
-                        if self.selected.is_empty() { items } else { format!("{} de {items} selecionado(s)", self.selected.len()) }
-                    } else if self.selected.is_empty() {
-                        format!("{items}, {}", fmt_size(total))
-                    } else {
-                        let sel = self.selected_entries();
-                        let s: u64 = sel.iter().map(|e| e.size).sum();
-                        if sel.iter().all(|e| e.is_dir) {
-                            format!("{} de {items} selecionado(s)", sel.len())
-                        } else {
-                            format!("{} de {items} selecionado(s), {}", sel.len(), fmt_size(s))
-                        }
-                    };
+                    let unknown = self.awaiting_list && self.entries.is_empty() && self.outgoing.is_none();
+                    let text = if unknown { String::new() } else { self.with_shown_list(|app| app.count_label()) };
                     ui.label(RichText::new(text).size(11.5).color(p.secondary));
                 }
             });
@@ -89,6 +73,31 @@ impl App {
         }
         if let (Some((items, prefix)), Some(bucket)) = (dropped, self.bucket.clone()) {
             self.drop_items(&items, bucket, prefix);
+        }
+    }
+
+    /// How many items are listed or selected, and their size.
+    fn count_label(&self) -> String {
+        if self.list_error.is_some() {
+            return String::new(); // not known, rather than zero
+        }
+        let n = self.view.len();
+        let total: u64 = self.view.iter().map(|&i| self.entries[i].size).sum();
+        let more = if self.next_page.is_some() { "+" } else { "" };
+        let items = if n == 1 && more.is_empty() { "1 item".to_string() } else { trf!("{n}{more} items", "{n}{more} itens") };
+        if self.in_trash() {
+            // Sizes are not known in the trash listing.
+            if self.selected.is_empty() { items } else { trf!("{} of {items} selected", "{} de {items} selecionado(s)", self.selected.len()) }
+        } else if self.selected.is_empty() {
+            format!("{items}, {}", fmt_size(total))
+        } else {
+            let sel = self.selected_entries();
+            let s: u64 = sel.iter().map(|e| e.size).sum();
+            if sel.iter().all(|e| e.is_dir) {
+                trf!("{} of {items} selected", "{} de {items} selecionado(s)", sel.len())
+            } else {
+                trf!("{} of {items} selected, {}", "{} de {items} selecionado(s), {}", sel.len(), fmt_size(s))
+            }
         }
     }
 }

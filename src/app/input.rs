@@ -71,7 +71,7 @@ impl App {
         if pressed(M::COMMAND | M::SHIFT, Key::C) {
             if let Some(e) = self.selected_entries().first() {
                 self.ctx.copy_text(e.key.clone());
-                self.toast_info("Caminho copiado");
+                self.toast_info(tr!("Path copied", "Caminho copiado"));
             }
         }
         if pressed(M::COMMAND, Key::OpenBracket) {
@@ -94,7 +94,7 @@ impl App {
         if pressed(M::COMMAND, Key::A) {
             self.selected = self.view.iter().map(|&i| self.entries[i].key.clone()).collect();
             if self.next_page.is_some() {
-                self.toast_info("Só os itens já carregados foram selecionados. Use \"Carregar tudo\" para incluir o resto.");
+                self.toast_info(tr!("Only the items already loaded were selected. Use \"Load all\" to include the rest.", "Só os itens já carregados foram selecionados. Use \"Carregar tudo\" para incluir o resto."));
             }
         }
         // The more specific shortcuts first: extra modifiers still match the plain ones.
@@ -265,9 +265,9 @@ impl App {
             painter.rect_filled(screen, 0.0, p.accent.gamma_multiply(0.10));
             painter.rect_stroke(screen.shrink(6.0), CornerRadius::same(12), Stroke::new(3.0, p.accent), egui::StrokeKind::Inside);
             let text = match &self.bucket {
-                _ if self.read_only() => "Esta conta está em somente leitura".to_string(),
-                Some(b) => format!("Enviar para {}", if self.prefix.is_empty() { b.clone() } else { self.prefix.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string() }),
-                None => "Abra um bucket para enviar arquivos".to_string(),
+                _ if self.read_only() => tr!("This account is read-only", "Esta conta está em somente leitura").to_string(),
+                Some(b) => trf!("Upload to {}", "Enviar para {}", if self.prefix.is_empty() { b.clone() } else { self.prefix.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string() }),
+                None => tr!("Open a bucket to upload files", "Abra um bucket para enviar arquivos").to_string(),
             };
             let pill = Rect::from_center_size(screen.center(), vec2(320.0, 60.0));
             painter.rect_filled(pill, CornerRadius::same(14), p.sheet);
@@ -318,8 +318,8 @@ impl App {
             dst_prefix.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string()
         };
         let n = pairs.len();
-        let what = if n == 1 { "1 item".to_string() } else { format!("{n} itens") };
-        let msg = if copy { format!("{what} copiado(s) para \"{place}\"") } else { format!("{what} movido(s) para \"{place}\"") };
+        let what = if n == 1 { "1 item".to_string() } else { trf!("{n} items", "{n} itens") };
+        let msg = if copy { trf!("{what} copied to \"{place}\"", "{what} copiado(s) para \"{place}\"") } else { trf!("{what} moved to \"{place}\"", "{what} movido(s) para \"{place}\"") };
         let undo = if copy {
             UndoOp::Copy { bucket: dst_bucket.clone(), keys: pairs.iter().map(|p| p.1.clone()).collect() }
         } else {
@@ -346,7 +346,7 @@ impl App {
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         let label = match items.keys.as_slice() {
             [one] => one.trim_end_matches('/').rsplit('/').next().unwrap_or(one).to_string(),
-            many => format!("{} itens", many.len()),
+            many => trf!("{} items", "{} itens", many.len()),
         };
         let copy = ctx.input(|i| i.modifiers.alt);
         egui::Area::new(egui::Id::unique("drag_label"))

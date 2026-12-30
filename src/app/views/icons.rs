@@ -36,6 +36,9 @@ impl App {
         });
 
         let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if let Some(offset) = self.scroll_start.take() {
+            area = area.vertical_scroll_offset(offset);
+        }
         if let Some(vi) = self.scroll_to.take() {
             // Keep the cursor's row in view.
             let (offset, height) = self.grid_scroll;
@@ -87,8 +90,9 @@ impl App {
             }
         });
         self.grid_scroll = (out.state.clamped_offset().y, out.inner_rect.height());
-        self.run_item_actions(ui, actions, rename_done);
+        // Before the actions, which may open another folder.
         self.scrolled_to(last_visible);
+        self.run_item_actions(ui, actions, rename_done);
     }
 
     /// One item of the icon view: a big icon or thumbnail with the name under it.
