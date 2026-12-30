@@ -470,13 +470,17 @@ impl App {
         };
         let key = e.key.clone();
         if let Some(vid) = download {
-            if let Some(path) = rfd::FileDialog::new().set_title(tr!("Save version as", "Salvar versão como")).set_file_name(&e.name).save_file() {
-                let (s, b, k) = (session.clone(), bucket.clone(), key.clone());
-                self.job(false, false, async move {
-                    s3::download_version_to(&s, &b, &k, &vid, &path).await?;
-                    Ok(tr!("Version downloaded", "Versão baixada").into())
-                });
-            }
+            let dialog = rfd::AsyncFileDialog::new().set_title(tr!("Save version as", "Salvar versão como")).set_file_name(&e.name);
+            let (s, b, k) = (session.clone(), bucket.clone(), key.clone());
+            self.pick(
+                || dialog.save_file(),
+                move |app, file| {
+                    app.job(false, false, async move {
+                        s3::download_version_to(&s, &b, &k, &vid, file.path()).await?;
+                        Ok(tr!("Version downloaded", "Versão baixada").into())
+                    });
+                },
+            );
         }
         if let Some(vid) = restore {
             self.inspector.versions = None;

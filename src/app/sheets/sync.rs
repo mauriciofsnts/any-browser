@@ -64,24 +64,20 @@ impl App {
         };
         let mut delete_remote = Vec::new();
         let mut delete_local = Vec::new();
-        let mut transfers = 0;
+        let mut transfers = Vec::new();
         for a in plan {
             match a.kind {
-                ActionKind::Upload => {
-                    transfers += 1;
-                    self.transfers.enqueue(session.clone(), NewTransfer::new(Direction::Upload, bucket.clone(), a.key, a.local, a.size))
-                }
-                ActionKind::Download => {
-                    transfers += 1;
-                    self.transfers.enqueue(
-                        session.clone(),
-                        NewTransfer { set_mtime: a.remote_mtime, ..NewTransfer::new(Direction::Download, bucket.clone(), a.key, a.local, a.size) },
-                    )
-                }
+                ActionKind::Upload => transfers.push(NewTransfer::new(Direction::Upload, bucket.clone(), a.key, a.local, a.size)),
+                ActionKind::Download => transfers.push(NewTransfer {
+                    set_mtime: a.remote_mtime,
+                    ..NewTransfer::new(Direction::Download, bucket.clone(), a.key, a.local, a.size)
+                }),
                 ActionKind::DeleteRemote => delete_remote.push(a.key),
                 ActionKind::DeleteLocal => delete_local.push(a.local),
             }
         }
+        let transfer_count = transfers.len();
+        self.transfers.enqueue_all(&session, transfers);
         if !delete_remote.is_empty() || !delete_local.is_empty() {
             self.job(true, false, async move {
                 let mut n = 0;
@@ -96,8 +92,8 @@ impl App {
                 Ok(trf!("Sync: {n} item(s) deleted", "Sincronização: {n} item(ns) apagados"))
             });
         }
-        if transfers > 0 {
-            self.toast_info(trf!("Syncing {transfers} file(s)", "Sincronizando {transfers} arquivo(s)"));
+        if transfer_count > 0 {
+            self.toast_info(trf!("Syncing {transfer_count} file(s)", "Sincronizando {transfer_count} arquivo(s)"));
         }
     }
 
@@ -105,6 +101,8 @@ impl App {
         let ro = self.read_only();
         let Some(s) = &mut self.sync else { return };
         let p = theme::palette(ctx);
+        let picking = self.picking;
+        let mut choose = false;
         let mut analyze = false;
         let mut run = false;
         let mut close = false;
@@ -115,12 +113,7 @@ impl App {
             let lw = 110.0;
             widgets::form_row(ui, tr!("On this computer:", "Neste computador:"), lw, |ui| {
                 widgets::text_field(ui, &mut s.local, tr!("Choose a folder", "Escolha uma pasta"), 320.0);
-                if ui.button(tr!("Choose…", "Escolher…")).clicked() {
-                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                        s.local = d.display().to_string();
-                        s.plan = None;
-                    }
-                }
+                choose = ui.add_enabled(!picking && !s.planning, egui::Button::new(tr!("Choose…", "Escolher…"))).clicked();
             });
             widgets::form_row(ui, tr!("In the bucket:", "No bucket:"), lw, |ui| {
                 ui.label(RichText::new(remote.as_str()).color(p.secondary));
@@ -192,7 +185,7 @@ impl App {
                     if widgets::primary_button(ui, tr!("Sync", "Sincronizar"), true).clicked() {
                         run = true;
                     }
-                } else if widgets::primary_button(ui, tr!("Compare", "Comparar"), !s.planning && !s.local.trim().is_empty()).clicked() {
+                } else if widgets::primary_button(ui, tr!("Compare", "Comparar"), !picking && !s.planning && !s.local.trim().is_empty()).clicked() {
                     analyze = true;
                 }
                 if widgets::secondary_button(ui, tr!("Cancel", "Cancelar")).clicked() {
@@ -204,6 +197,17 @@ impl App {
             close = true;
         }
         let deletes = s.plan.as_ref().map(|p| p.iter().filter(|a| matches!(a.kind, ActionKind::DeleteLocal | ActionKind::DeleteRemote)).count()).unwrap_or(0);
+        if choose {
+            self.pick(
+                || rfd::AsyncFileDialog::new().pick_folder(),
+                |app, dir| {
+                    if let Some(s) = &mut app.sync {
+                        s.local = dir.path().display().to_string();
+                        s.plan = None;
+                    }
+                },
+            );
+        }
         if analyze {
             self.start_sync_plan();
         }

@@ -56,9 +56,10 @@ impl Manager {
     pub fn pause_all(&self) {
         for t in self.snapshot() {
             if t.status().active() {
-                self.pause(&t);
+                self.stop(&t);
             }
         }
+        self.save();
     }
 
     /// Pauses what is running for an account. Returns how many were stopped.
@@ -66,10 +67,11 @@ impl Manager {
         let mut n = 0;
         for t in self.snapshot() {
             if t.session.account.id == account && t.status().active() {
-                self.pause(&t);
+                self.stop(&t);
                 n += 1;
             }
         }
+        self.save();
         n
     }
 
@@ -95,17 +97,19 @@ impl Manager {
             }
             t.session.set_read_only(on);
             if on && t.direction == Direction::Upload && t.status().active() {
-                self.pause(&t);
+                self.stop(&t);
             }
         }
+        self.save();
     }
 
     pub fn resume_all(self: &Arc<Self>) {
         for t in self.snapshot() {
             if t.status() == Status::Paused {
-                self.resume(&t);
+                self.start(&t);
             }
         }
+        self.save();
     }
 
     #[cfg(test)]
@@ -163,6 +167,17 @@ impl Manager {
         self.save();
     }
 
+    /// Writes the queue once: doing it for each file takes too long with thousands of them.
+    pub fn enqueue_all(self: &Arc<Self>, session: &Arc<Session>, new: Vec<NewTransfer>) {
+        if new.is_empty() {
+            return;
+        }
+        for n in new {
+            self.add(session.clone(), n, Resume::default(), false);
+        }
+        self.save();
+    }
+
     fn add(self: &Arc<Self>, session: Arc<Session>, new: NewTransfer, resume: Resume, paused: bool) -> Arc<Transfer> {
         let NewTransfer { direction, bucket, key, local, size_hint, set_mtime, open_after } = new;
         let t = Arc::new(Transfer {
@@ -194,17 +209,27 @@ impl Manager {
 
     /// Stops a transfer, keeping what was already sent or received.
     pub fn pause(&self, t: &Arc<Transfer>) {
+        self.stop(t);
+        self.save();
+    }
+
+    /// `pause` without writing the queue.
+    fn stop(&self, t: &Arc<Transfer>) {
         t.pause.store(true, Ordering::Relaxed);
         let alive = t.alive.lock().unwrap();
         // A transfer still waiting for its turn shows as paused right away.
         if !*alive || t.status() == Status::Queued {
             t.set_status(Status::Paused);
         }
-        drop(alive);
-        self.save();
     }
 
     pub fn resume(self: &Arc<Self>, t: &Arc<Transfer>) {
+        self.start(t);
+        self.save();
+    }
+
+    /// `resume` without writing the queue.
+    fn start(self: &Arc<Self>, t: &Arc<Transfer>) {
         let mut alive = t.alive.lock().unwrap();
         t.pause.store(false, Ordering::Relaxed);
         t.attempts.store(0, Ordering::Relaxed);
@@ -213,8 +238,6 @@ impl Manager {
             *alive = true;
             self.spawn(t.clone());
         }
-        drop(alive);
-        self.save();
     }
 
     /// Starts a failed or cancelled transfer again, from the beginning.

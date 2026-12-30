@@ -4,27 +4,40 @@ use super::browse::parent_of;
 use super::state::{Clip, Confirm, ConfirmAction, Input, InputAction, Rename, UndoOp};
 use super::{App, Msg};
 use crate::core::local_files;
-use crate::core::s3::Entry;
+use crate::core::s3::{Entry, Session};
 use crate::core::transfer::{Direction, NewTransfer};
 use crate::core::trash;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 impl App {
-    pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>) {
+    /// Where uploads go: the open bucket, if it can be written to.
+    fn upload_target(&mut self) -> Option<(Arc<Session>, String)> {
         if self.deny_write() {
+            return None;
+        }
+        let target = self.session.clone().zip(self.bucket.clone());
+        if target.is_none() {
+            self.toast_error(tr!("Open a bucket before uploading files.", "Abra um bucket antes de enviar arquivos."));
+        }
+        target
+    }
+
+    pub(super) fn upload_paths(&mut self, paths: Vec<PathBuf>) {
+        let Some((session, bucket)) = self.upload_target() else { return };
+        self.upload_to(session, bucket, self.prefix.clone(), paths);
+    }
+
+    fn upload_to(&mut self, session: Arc<Session>, bucket: String, prefix: String, paths: Vec<PathBuf>) {
+        if !self.has_account(&session) {
             return;
         }
-        let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) else {
-            self.toast_error(tr!("Open a bucket before uploading files.", "Abra um bucket antes de enviar arquivos."));
-            return;
-        };
-        let prefix = self.prefix.clone();
         let manager = self.transfers.clone();
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         self.rt.spawn_blocking(move || {
-            let mut n = 0;
+            let mut new = Vec::new();
             for path in paths {
                 let name = path
                     .file_name()
@@ -32,18 +45,15 @@ impl App {
                     .unwrap_or_default();
                 if path.is_dir() {
                     for (file, rel, size, _) in local_files::walk_local(&path) {
-                        manager.enqueue(
-                            session.clone(),
-                            NewTransfer::new(Direction::Upload, bucket.clone(), format!("{prefix}{name}/{rel}"), file, size),
-                        );
-                        n += 1;
+                        new.push(NewTransfer::new(Direction::Upload, bucket.clone(), format!("{prefix}{name}/{rel}"), file, size));
                     }
                 } else if path.is_file() {
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    manager.enqueue(session.clone(), NewTransfer::new(Direction::Upload, bucket.clone(), format!("{prefix}{name}"), path, size));
-                    n += 1;
+                    new.push(NewTransfer::new(Direction::Upload, bucket.clone(), format!("{prefix}{name}"), path, size));
                 }
             }
+            let n = new.len();
+            manager.enqueue_all(&session, new);
             let _ = tx.send(Msg::Job {
                 result: Ok(match n {
                     0 => String::new(),
@@ -59,22 +69,32 @@ impl App {
         self.busy += 1;
     }
 
+    /// False once the account was removed, which can happen while a file dialog is open.
+    fn has_account(&self, session: &Session) -> bool {
+        self.accounts.iter().any(|a| a.id == session.account.id)
+    }
+
     pub(super) fn pick_and_upload_files(&mut self) {
-        if self.deny_write() {
-            return;
-        }
-        if let Some(files) = rfd::FileDialog::new().set_title(tr!("Upload files", "Enviar arquivos")).pick_files() {
-            self.upload_paths(files);
-        }
+        let Some((session, bucket)) = self.upload_target() else { return };
+        let prefix = self.prefix.clone();
+        let dialog = rfd::AsyncFileDialog::new().set_title(tr!("Upload files", "Enviar arquivos"));
+        self.pick(
+            || dialog.pick_files(),
+            |app, files| {
+                let paths = files.iter().map(|f| f.path().to_path_buf()).collect();
+                app.upload_to(session, bucket, prefix, paths);
+            },
+        );
     }
 
     pub(super) fn pick_and_upload_folder(&mut self) {
-        if self.deny_write() {
-            return;
-        }
-        if let Some(dir) = rfd::FileDialog::new().set_title(tr!("Upload folder", "Enviar pasta")).pick_folder() {
-            self.upload_paths(vec![dir]);
-        }
+        let Some((session, bucket)) = self.upload_target() else { return };
+        let prefix = self.prefix.clone();
+        let dialog = rfd::AsyncFileDialog::new().set_title(tr!("Upload folder", "Enviar pasta"));
+        self.pick(
+            || dialog.pick_folder(),
+            |app, dir| app.upload_to(session, bucket, prefix, vec![dir.path().to_path_buf()]),
+        );
     }
 
     /// Double-click / ⌘O on a file: download to a temp folder and open it.
@@ -116,23 +136,35 @@ impl App {
             return;
         };
         if items.len() == 1 && !items[0].is_dir {
-            let item = &items[0];
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title(tr!("Save as", "Salvar como"))
-                .set_file_name(&item.name)
-                .save_file()
-            {
-                self.transfers.enqueue(session, NewTransfer::new(Direction::Download, bucket, item.key.clone(), path, item.size));
-                self.toast_info(trf!("Downloading \"{}\"", "Baixando \"{}\"", item.name));
-            }
+            let item = items[0].clone();
+            let dialog = rfd::AsyncFileDialog::new().set_title(tr!("Save as", "Salvar como")).set_file_name(&item.name);
+            self.pick(
+                || dialog.save_file(),
+                move |app, file| {
+                    if !app.has_account(&session) {
+                        return;
+                    }
+                    let path = file.path().to_path_buf();
+                    app.transfers.enqueue(session, NewTransfer::new(Direction::Download, bucket, item.key, path, item.size));
+                    app.toast_info(trf!("Downloading \"{}\"", "Baixando \"{}\"", item.name));
+                },
+            );
             return;
         }
-        let Some(dir) = rfd::FileDialog::new().set_title(tr!("Download to…", "Baixar para…")).pick_folder() else {
+        let dialog = rfd::AsyncFileDialog::new().set_title(tr!("Download to…", "Baixar para…"));
+        self.pick(
+            || dialog.pick_folder(),
+            |app, dir| app.download_to(session, bucket, items, dir.path().to_path_buf()),
+        );
+    }
+
+    fn download_to(&mut self, session: Arc<Session>, bucket: String, items: Vec<Entry>, dir: PathBuf) {
+        if !self.has_account(&session) {
             return;
-        };
+        }
         let manager = self.transfers.clone();
         self.job(false, false, async move {
-            let mut n = 0;
+            let mut new = Vec::new();
             for item in items {
                 if item.is_dir {
                     let root = dir.join(&item.name);
@@ -142,15 +174,15 @@ impl App {
                         }
                         let rel = &o.key[item.key.len()..];
                         if let Some(local) = local_files::safe_local_path(&root, rel) {
-                            manager.enqueue(session.clone(), NewTransfer::new(Direction::Download, bucket.clone(), o.key.clone(), local, o.size));
-                            n += 1;
+                            new.push(NewTransfer::new(Direction::Download, bucket.clone(), o.key.clone(), local, o.size));
                         }
                     }
                 } else if let Some(local) = local_files::safe_local_path(&dir, &item.name) {
-                    manager.enqueue(session.clone(), NewTransfer::new(Direction::Download, bucket.clone(), item.key.clone(), local, item.size));
-                    n += 1;
+                    new.push(NewTransfer::new(Direction::Download, bucket.clone(), item.key.clone(), local, item.size));
                 }
             }
+            let n = new.len();
+            manager.enqueue_all(&session, new);
             Ok(match n {
                 1 => tr!("Downloading 1 file", "Baixando 1 arquivo").into(),
                 n => trf!("Downloading {n} files", "Baixando {n} arquivos"),

@@ -57,7 +57,12 @@ enum Msg {
     SyncPlan(Result<Vec<Action>>),
     Preview { key: String, result: Result<(Vec<u8>, u64)> },
     Thumb { id: String, result: Result<egui::ColorImage> },
+    /// A file dialog was closed; `None` if nothing was chosen.
+    Picked(Option<Picked>),
 }
+
+/// What to do with the files chosen in a dialog.
+type Picked = Box<dyn FnOnce(&mut App) + Send>;
 
 pub struct App {
     rt: tokio::runtime::Handle,
@@ -153,6 +158,8 @@ pub struct App {
     active_tab: usize,
 
     busy: usize,
+    /// A file dialog is open.
+    picking: bool,
     toasts: Toasts,
 
     show_sidebar: bool,
@@ -283,6 +290,7 @@ impl App {
             tabs: vec![None],
             active_tab: 0,
             busy: 0,
+            picking: false,
             toasts: Toasts::default(),
             show_sidebar: !state.hide_sidebar,
             show_inspector: state.show_inspector,
@@ -399,6 +407,25 @@ impl App {
             ctx.request_repaint();
         })
         .abort_handle()
+    }
+
+    /// Waits for a file dialog in the background: waiting on the UI thread
+    /// would freeze the window for as long as the dialog is open. The app stays
+    /// usable meanwhile, so `then` must not count on the same folder being open.
+    fn pick<T: Send + 'static, F: Future<Output = Option<T>> + Send + 'static>(
+        &mut self,
+        open: impl FnOnce() -> F,
+        then: impl FnOnce(&mut App, T) + Send + 'static,
+    ) {
+        if self.picking {
+            return;
+        }
+        self.picking = true;
+        // macOS only lets the UI thread open a dialog.
+        let dialog = open();
+        self.spawn(async move {
+            Msg::Picked(dialog.await.map(|chosen| Box::new(move |app: &mut App| then(app, chosen)) as Picked))
+        });
     }
 
     fn job(
@@ -657,6 +684,12 @@ impl App {
                                 q.content = content.clone();
                             }
                         }
+                    }
+                }
+                Msg::Picked(then) => {
+                    self.picking = false;
+                    if let Some(then) = then {
+                        then(self);
                     }
                 }
                 Msg::Thumb { id, result } => {
