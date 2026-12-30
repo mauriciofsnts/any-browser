@@ -94,7 +94,7 @@ impl App {
         if pressed(M::COMMAND, Key::A) {
             self.selected = self.view.iter().map(|&i| self.entries[i].key.clone()).collect();
             if self.next_page.is_some() {
-                self.toast_info(tr!("Only the items already loaded were selected. Use \"Load all\" to include the rest.", "Só os itens já carregados foram selecionados. Use \"Carregar tudo\" para incluir o resto."));
+                self.toast_info(tr!("Only the items already loaded were selected. Scroll down to load more.", "Só os itens já carregados foram selecionados. Role para carregar mais."));
             }
         }
         // The more specific shortcuts first: extra modifiers still match the plain ones.

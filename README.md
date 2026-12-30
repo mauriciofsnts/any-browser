@@ -45,8 +45,7 @@ tens of thousands of files without stuttering.
 - Light and dark mode, following the system
 - Interface in English and Portuguese, in the system's language or the one chosen
   in the account menu
-- Large folders load little by little as you scroll, to spend fewer requests;
-  "Load all" fetches the rest
+- Large folders load little by little as you scroll, to spend fewer requests
 
 **Search**
 - Instant filter in the open folder (over the items already loaded)

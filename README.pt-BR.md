@@ -46,7 +46,7 @@ dezenas de milhares de arquivos sem travar.
 - Interface em português e inglês, no idioma do sistema ou no escolhido no
   menu da conta
 - Pastas grandes carregam aos poucos, conforme você rola, para gastar menos
-  requisições; "Carregar tudo" busca o resto
+  requisições
 
 **Busca**
 - Filtro instantâneo na pasta aberta (nos itens já carregados)

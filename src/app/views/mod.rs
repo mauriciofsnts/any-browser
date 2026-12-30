@@ -58,7 +58,7 @@ impl App {
         }
     }
 
-    /// Says when the list does not have everything, and offers to load it.
+    /// Says when the list does not have everything.
     fn partial_bar(&mut self, ui: &mut Ui) {
         let searching = !self.searched.is_empty();
         if !self.stale && (self.next_page.is_none() || (searching && self.listing)) {
@@ -70,12 +70,14 @@ impl App {
             (tr!("The list may be out of date.", "A lista pode estar desatualizada.").to_string(), None)
         } else if searching {
             (tr!("The search stopped before the end of the bucket to limit the cost.", "A busca parou antes do fim do bucket para limitar o custo.").to_string(), Some(tr!("Keep searching", "Continuar busca")))
+        } else if self.more_failed {
+            (tr!("Could not load more items.", "Não foi possível carregar mais itens.").to_string(), Some(tr!("Try again", "Tentar de novo")))
         } else if !self.filter.is_empty() {
-            (trf!("Filtering only the {n} items loaded.", "Filtrando só os {n} itens carregados."), Some(tr!("Load all", "Carregar tudo")))
+            (trf!("Filtering only the {n} items loaded.", "Filtrando só os {n} itens carregados."), None)
         } else if self.sort != (SortColumn::Name, true) {
-            (trf!("Sorting only the {n} items loaded.", "Ordenando só os {n} itens carregados."), Some(tr!("Load all", "Carregar tudo")))
+            (trf!("Sorting only the {n} items loaded.", "Ordenando só os {n} itens carregados."), None)
         } else {
-            (trf!("{n} items loaded. Scroll to see more.", "{n} itens carregados. Role para ver mais."), Some(tr!("Load all", "Carregar tudo")))
+            (trf!("{n} items loaded. Scroll to see more.", "{n} itens carregados. Role para ver mais."), None)
         };
         let (mut more, mut refresh) = (false, false);
         ui.horizontal(|ui| {
@@ -100,7 +102,7 @@ impl App {
         if refresh {
             self.refresh_keep_selection();
         } else if more {
-            self.load_more(if searching { SEARCH_PAGES } else { usize::MAX });
+            self.load_more(if searching { SEARCH_PAGES } else { 1 });
         }
     }
 
