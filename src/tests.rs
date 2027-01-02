@@ -143,6 +143,41 @@ async fn read_only_holds_uploads() {
     assert!(m.snapshot().is_empty());
 }
 
+/// Cancelling must show right away, not when a place in the queue opens.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_does_not_wait_for_a_turn() {
+    // Accepts connections and never answers: the first four keep every place.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let account = Account { endpoint: format!("http://{}", silent.local_addr().unwrap()), ..offline_account(false) };
+    let session = Session::new(account);
+    let m = Manager::new(tokio::runtime::Handle::current(), Arc::new(|_| {}), None);
+    let dir = std::env::temp_dir().join(format!("any-browser-turn-{}", std::process::id()));
+    let new = |i: usize| NewTransfer::new(Direction::Download, "b".into(), format!("k{i}"), dir.join(format!("k{i}")), 1);
+    m.enqueue_all(&session, (0..7).map(new).collect());
+    let count = |status: Status| m.snapshot().iter().filter(|t| t.status() == status).count();
+    for _ in 0..100 {
+        if count(Status::Running) == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let waiting: Vec<_> = m.snapshot().into_iter().filter(|t| t.status() == Status::Queued).collect();
+    assert_eq!((count(Status::Running), waiting.len()), (4, 3));
+    m.pause(&waiting[0]);
+    m.pause(&waiting[1]);
+    assert_eq!(m.cancel_all(Some(Group::Paused)), 2);
+    m.cancel(&waiting[2]);
+    assert_eq!(count(Status::Cancelled), 3);
+    // Trying again puts it back in line, and only once.
+    m.retry(&waiting[0]);
+    assert_eq!(waiting[0].status(), Status::Queued);
+    assert_eq!(m.cancel_all(None), 5);
+    assert_eq!(waiting[0].status(), Status::Cancelled);
+    drop(silent); // hangs up on the four running
+    wait_all(&m).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_all_takes_paused_and_waiting() {
     let dir = std::env::temp_dir().join(format!("any-browser-cancel-{}", std::process::id()));

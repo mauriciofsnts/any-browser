@@ -293,8 +293,8 @@ impl Manager {
     fn abort(&self, t: &Arc<Transfer>) {
         t.cancel.store(true, Ordering::Relaxed);
         let alive = t.alive.lock().unwrap();
-        if !*alive && !t.status().finished() {
-            // Paused: nothing is running, so clean up here.
+        if matches!(t.status(), Status::Queued | Status::Paused) {
+            // Nothing is running, even if a task waits for its turn: clean up here.
             t.set_status(Status::Cancelled);
             drop(alive);
             let t2 = t.clone();
@@ -324,9 +324,13 @@ impl Manager {
                 };
                 let again = {
                     let mut alive = t.alive.lock().unwrap();
-                    if matches!(outcome, Outcome::Paused) && !t.paused() && !t.cancelled() {
+                    if matches!(outcome, Outcome::Paused | Outcome::Cancelled) && !t.paused() && !t.cancelled() {
                         // Resumed while stopping: go again.
                         true
+                    } else if t.status() == Status::Cancelled {
+                        // Cancelled while waiting for its turn: `abort` did the rest.
+                        *alive = false;
+                        return;
                     } else {
                         *alive = false;
                         match outcome {
