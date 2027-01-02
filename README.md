@@ -55,7 +55,11 @@ tens of thousands of files without stuttering.
 **Transfers**
 - Upload and download files and folders, also by dragging them into the window
 - A queue with 4 transfers in parallel, progress, speed and time left
-- Pause and resume; automatic retries after network failures
+- A panel at the bottom of the window to follow the whole queue while browsing:
+  overall progress, filters (active, paused, failed, finished) and actions for
+  everything in the filter. Open it from the transfers button
+- Pause, resume or cancel one by one or all at once; automatic retries after
+  network failures
 - The queue survives restarts: uploads go on from the last part the server
   confirmed, and downloads from the bytes already received
 - Files over 16 MB are sent in parts (multipart)
@@ -328,7 +332,7 @@ ANYBROWSER_SCREENSHOT=screen.png ./target/debug/any-browser
 
 | Variable | Values |
 | --- | --- |
-| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `readonly`, `thumbs`, `disconnected`, `trash` (this one moves the selection to the Trash on the test server) |
+| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `queue`, `toast`, `undo`, `tabs`, `readonly`, `thumbs`, `disconnected`, `trash` (this one moves the selection to the Trash on the test server) |
 | `ANYBROWSER_DEMO_VIEW` | `icons`, `gallery` |
 | `ANYBROWSER_DEMO_SEARCH` | text to search for in the whole bucket |
 | `ANYBROWSER_DEMO_PREFIX` | folder to open inside the bucket |

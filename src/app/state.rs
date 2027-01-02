@@ -3,6 +3,7 @@
 use crate::core::accounts::{self, Account};
 use crate::core::s3::{Entry, GrantInfo, ObjectProps, VersionInfo};
 use crate::core::sync::{Action, SyncDirection};
+use crate::core::transfer::Group;
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -134,6 +135,8 @@ pub(super) enum ConfirmAction {
     DeleteBucket(String),
     DeleteVersion { bucket: String, key: String, version: String },
     RunSync,
+    /// Cancel the unfinished transfers, or only those of a group.
+    CancelTransfers(Option<Group>),
 }
 
 pub(super) struct Confirm {
@@ -262,6 +265,8 @@ pub(super) struct UiState {
     pub(super) show_inspector: bool,
     #[serde(default)]
     pub(super) show_thumbnails: bool,
+    #[serde(default)]
+    pub(super) show_transfers: bool,
     /// 0 list, 1 icons, 2 gallery.
     #[serde(default)]
     pub(super) view: u8,

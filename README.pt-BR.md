@@ -56,7 +56,11 @@ dezenas de milhares de arquivos sem travar.
 **Transferências**
 - Envio e download de arquivos e pastas, também arrastando para a janela
 - Fila com 4 transferências em paralelo, progresso, velocidade e tempo restante
-- Pausar e retomar; nova tentativa automática depois de falhas de rede
+- Painel na parte de baixo da janela para acompanhar a fila toda enquanto navega:
+  progresso geral, filtros (ativas, pausadas, falhas, encerradas) e ações para
+  tudo que está no filtro. Abre pelo botão de transferências
+- Pausar, retomar ou cancelar um a um ou tudo de uma vez; nova tentativa
+  automática depois de falhas de rede
 - A fila sobrevive a reinícios: o envio continua da última parte confirmada
   pelo servidor e o download dos bytes já baixados
 - Arquivos acima de 16 MB vão em partes (multipart)
@@ -326,7 +330,7 @@ ANYBROWSER_SCREENSHOT=tela.png ./target/debug/any-browser
 
 | Variável | Valores |
 | --- | --- |
-| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `toast`, `undo`, `tabs`, `readonly`, `thumbs`, `disconnected`, `trash` (este move a seleção para a Lixeira no servidor de teste) |
+| `ANYBROWSER_DEMO_SHOW` | `info`, `quicklook`, `accounts`, `confirm`, `share`, `sync`, `transfers`, `queue`, `toast`, `undo`, `tabs`, `readonly`, `thumbs`, `disconnected`, `trash` (este move a seleção para a Lixeira no servidor de teste) |
 | `ANYBROWSER_DEMO_VIEW` | `icons`, `gallery` |
 | `ANYBROWSER_DEMO_SEARCH` | texto a buscar no bucket inteiro |
 | `ANYBROWSER_DEMO_PREFIX` | pasta a abrir dentro do bucket |

@@ -105,10 +105,11 @@ impl App {
                 if d.show.contains("toast") {
                     self.toast_ok(tr!("3 items copied", "3 itens copiados"));
                 }
-                if d.show.contains("transfers") {
+                if d.show.contains("transfers") || d.show.contains("queue") {
                     // Some long-running downloads to show progress.
                     if let (Some(session), Some(bucket)) = (self.session.clone(), self.bucket.clone()) {
-                        for e in self.entries.iter().filter(|e| !e.is_dir).take(4) {
+                        let count = if d.show.contains("queue") { 40 } else { 4 };
+                        for e in self.entries.iter().filter(|e| !e.is_dir).take(count) {
                             self.transfers.enqueue(
                                 session.clone(),
                                 NewTransfer::new(Direction::Download, bucket.clone(), e.key.clone(), std::env::temp_dir().join("any-browser-demo").join(&e.name), e.size),

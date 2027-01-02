@@ -2,7 +2,7 @@
 
 use super::download::{download, part_path};
 use super::upload::upload;
-use super::{Direction, NewTransfer, Resume, Saved, Status, Transfer};
+use super::{Direction, Group, NewTransfer, Resume, Saved, Status, Transfer};
 use crate::core::s3::Session;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -48,8 +48,12 @@ impl Manager {
         self.list.lock().unwrap().clone()
     }
 
-    pub fn clear_finished(&self) {
-        self.list.lock().unwrap().retain(|t| !t.status().finished());
+    /// Takes what ended off the list; `only` limits it to one group.
+    pub fn clear_finished(&self, only: Option<Group>) {
+        self.list.lock().unwrap().retain(|t| {
+            let status = t.status();
+            !status.finished() || only.is_some_and(|g| g != status.group())
+        });
         self.save();
     }
 
@@ -112,6 +116,30 @@ impl Manager {
         self.save();
     }
 
+    /// Starts again everything that failed.
+    pub fn retry_failed(self: &Arc<Self>) {
+        for t in self.snapshot() {
+            if t.status().group() == Group::Failed {
+                self.restart(&t);
+            }
+        }
+        self.save();
+    }
+
+    /// Cancels what is unfinished; `only` limits it to one group. Returns how many.
+    pub fn cancel_all(&self, only: Option<Group>) -> usize {
+        let mut n = 0;
+        for t in self.snapshot() {
+            let status = t.status();
+            if !status.finished() && only.is_none_or(|g| g == status.group()) {
+                self.abort(&t);
+                n += 1;
+            }
+        }
+        self.save();
+        n
+    }
+
     #[cfg(test)]
     pub fn active_count(&self) -> usize {
         self.list
@@ -130,7 +158,7 @@ impl Manager {
             .lock()
             .unwrap()
             .iter()
-            .filter(|t| !t.status().finished() && !t.open_after)
+            .filter(|t| !t.status().finished() && !t.cancelled() && !t.open_after)
             .map(|t| t.saved())
             .collect();
         let write = || -> std::io::Result<()> {
@@ -245,12 +273,24 @@ impl Manager {
         if !t.status().finished() || t.status() == Status::Done {
             return;
         }
+        self.restart(t);
+        self.save();
+    }
+
+    /// `retry` without writing the queue.
+    fn restart(self: &Arc<Self>, t: &Arc<Transfer>) {
         t.cancel.store(false, Ordering::Relaxed);
         *t.finished_at.lock().unwrap() = None;
-        self.resume(t);
+        self.start(t);
     }
 
     pub fn cancel(self: &Arc<Self>, t: &Arc<Transfer>) {
+        self.abort(t);
+        self.save();
+    }
+
+    /// `cancel` without writing the queue.
+    fn abort(&self, t: &Arc<Transfer>) {
         t.cancel.store(true, Ordering::Relaxed);
         let alive = t.alive.lock().unwrap();
         if !*alive && !t.status().finished() {
@@ -261,7 +301,6 @@ impl Manager {
             self.rt.spawn(async move { cleanup(&t2).await });
             (self.on_finish)(t);
         }
-        self.save();
     }
 
     /// Takes a finished or paused transfer off the list.
@@ -292,6 +331,8 @@ impl Manager {
                         *alive = false;
                         match outcome {
                             Outcome::Done => t.set_status(Status::Done),
+                            // Cancelled just as it was pausing.
+                            Outcome::Paused if t.cancelled() => t.set_status(Status::Cancelled),
                             Outcome::Paused => t.set_status(Status::Paused),
                             Outcome::Cancelled => t.set_status(Status::Cancelled),
                             Outcome::Failed(e) => t.set_status(Status::Failed(e)),

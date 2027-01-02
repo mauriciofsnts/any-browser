@@ -9,7 +9,7 @@
 use crate::core::accounts::{Account, AccountKind};
 use crate::core::s3::{Pages, Search, Session};
 use crate::core::sync::{self, ActionKind, SyncDirection};
-use crate::core::transfer::{Direction, Manager, NewTransfer, Resume, Saved, Status};
+use crate::core::transfer::{Direction, Group, Manager, NewTransfer, Resume, Saved, Status};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -133,8 +133,60 @@ async fn read_only_holds_uploads() {
     m.resume(&t);
     settle().await;
     assert!(matches!(t.status(), Status::Failed(_)), "{:?}", t.status());
+    // Trying the failed ones again runs them (and fails again).
+    let failed_at = *t.finished_at.lock().unwrap();
+    m.retry_failed();
+    settle().await;
+    assert!(*t.finished_at.lock().unwrap() > failed_at);
+    assert!(matches!(t.status(), Status::Failed(_)), "{:?}", t.status());
     m.remove_account("offline");
     assert!(m.snapshot().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_all_takes_paused_and_waiting() {
+    let dir = std::env::temp_dir().join(format!("any-browser-cancel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = dir.join("transfers.json");
+    let session = Session::new(offline_account(false));
+    let m = Manager::new(tokio::runtime::Handle::current(), Arc::new(|_| {}), Some(store.clone()));
+    let new = |i: usize| NewTransfer::new(Direction::Download, "b".into(), format!("k{i}"), dir.join(format!("k{i}")), 1);
+    m.enqueue_all(&session, (0..10).map(new).collect());
+    m.pause_all();
+    for _ in 0..100 {
+        if m.snapshot().iter().all(|t| t.status() == Status::Paused) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(m.snapshot().iter().all(|t| t.status() == Status::Paused));
+    // What a paused download leaves behind.
+    let part = dir.join("k0.part");
+    std::fs::write(&part, b"x").unwrap();
+    m.enqueue_all(&session, (10..20).map(new).collect());
+
+    // Only the group asked for; the others go on.
+    assert_eq!(m.cancel_all(Some(Group::Paused)), 10);
+    assert!(m.snapshot()[10..].iter().all(|t| t.status() != Status::Cancelled));
+    assert_eq!(m.cancel_all(None), 10);
+    // None of them comes back if the app closes right now.
+    let left: Vec<Saved> = serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
+    assert!(left.is_empty());
+    wait_all(&m).await;
+    assert!(m.snapshot().iter().all(|t| t.status() == Status::Cancelled));
+    for _ in 0..100 {
+        if !part.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!part.exists());
+    assert_eq!(m.cancel_all(None), 0);
+    m.clear_finished(Some(Group::Failed));
+    assert_eq!(m.snapshot().len(), 20);
+    m.clear_finished(Some(Group::Finished));
+    assert!(m.snapshot().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -27,6 +27,16 @@ pub enum Direction {
     Download,
 }
 
+/// What the user can do with a transfer, and how the queue is filtered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    Active,
+    Paused,
+    Failed,
+    /// Done or cancelled.
+    Finished,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Queued,
@@ -47,6 +57,15 @@ impl Status {
     /// Moving bytes or about to.
     pub fn active(&self) -> bool {
         matches!(self, Status::Queued | Status::Running | Status::Retrying(_))
+    }
+
+    pub fn group(&self) -> Group {
+        match self {
+            Status::Queued | Status::Running | Status::Retrying(_) => Group::Active,
+            Status::Paused => Group::Paused,
+            Status::Failed(_) => Group::Failed,
+            Status::Done | Status::Cancelled => Group::Finished,
+        }
     }
 }
 
@@ -152,11 +171,12 @@ impl Transfer {
         };
         let end = self.finished_at.lock().unwrap().unwrap_or_else(Instant::now);
         let secs = end.duration_since(start).as_secs_f64();
-        let moved = self
-            .done
-            .load(Ordering::Relaxed)
-            .saturating_sub(self.base.load(Ordering::Relaxed));
-        if secs < 0.05 { 0.0 } else { moved as f64 / secs }
+        if secs < 0.05 { 0.0 } else { self.moved() as f64 / secs }
+    }
+
+    /// Bytes sent or received in this run.
+    pub fn moved(&self) -> u64 {
+        self.done.load(Ordering::Relaxed).saturating_sub(self.base.load(Ordering::Relaxed))
     }
 
     fn cancelled(&self) -> bool {

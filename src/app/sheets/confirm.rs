@@ -30,6 +30,11 @@ impl App {
             self.set_read_only(id, false);
             return;
         }
+        // Paused transfers outlive the connection, so no session is needed.
+        if let ConfirmAction::CancelTransfers(only) = action {
+            self.cancel_transfers(only);
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -92,7 +97,7 @@ impl App {
                 });
             }
             ConfirmAction::RunSync => self.run_sync(),
-            ConfirmAction::RemoveAccount(_) | ConfirmAction::EnableEditing(_) => {} // handled above
+            ConfirmAction::RemoveAccount(_) | ConfirmAction::EnableEditing(_) | ConfirmAction::CancelTransfers(_) => {} // handled above
         }
     }
 }

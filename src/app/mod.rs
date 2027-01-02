@@ -25,6 +25,7 @@ use crate::i18n::{self, Lang};
 use crate::ui::theme;
 use crate::ui::widgets::Toasts;
 use anyhow::Result;
+use chrome::TransfersPanel;
 use demo::Demo;
 use eframe::egui::{self, Margin, Stroke, Ui};
 use preview::{THUMB_DOWNLOADS, preview_from_bytes};
@@ -164,6 +165,9 @@ pub struct App {
 
     show_sidebar: bool,
     show_inspector: bool,
+    /// The transfers panel, besides the toolbar's popover.
+    show_transfers: bool,
+    transfers_panel: TransfersPanel,
     inspector: Inspector,
     rename: Option<Rename>,
     accounts_sheet: Option<AccountsSheet>,
@@ -294,6 +298,8 @@ impl App {
             toasts: Toasts::default(),
             show_sidebar: !state.hide_sidebar,
             show_inspector: state.show_inspector,
+            show_transfers: state.show_transfers,
+            transfers_panel: TransfersPanel::default(),
             inspector: Inspector::new(),
             rename: None,
             accounts_sheet: None,
@@ -323,6 +329,7 @@ impl App {
                 let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
                 let show = env("ANYBROWSER_DEMO_SHOW").unwrap_or_default();
                 app.show_inspector = show.contains("info");
+                app.show_transfers = show.contains("queue");
                 app.show_sidebar = true;
                 app.show_thumbnails = show.contains("thumbs");
                 app.demo = Some(Demo {
@@ -381,6 +388,7 @@ impl App {
             disconnected: self.disconnected,
             hide_sidebar: !self.show_sidebar,
             show_inspector: self.show_inspector,
+            show_transfers: self.show_transfers,
             show_thumbnails: self.show_thumbnails,
             view: self.view_mode as u8,
             language: self.language.map(|l| l.code().to_string()),
@@ -749,6 +757,16 @@ impl eframe::App for App {
             .exact_size(26.0)
             .frame(egui::Frame::NONE.fill(p.content).stroke(Stroke::new(1.0, p.separator)))
             .show(ui, |ui| self.path_bar(ui));
+        if self.show_transfers {
+            // Leaves room for some of the file list.
+            let max = (ui.available_height() - 140.0).max(140.0);
+            egui::Panel::bottom("transfers")
+                .resizable(true)
+                .default_size(240.0)
+                .size_range(140.0..=max)
+                .frame(egui::Frame::NONE.fill(p.content).stroke(Stroke::new(1.0, p.separator)))
+                .show(ui, |ui| self.transfers_panel(ui));
+        }
         if self.show_sidebar {
             egui::Panel::left("sidebar")
                 .resizable(true)

@@ -5,3 +5,6 @@ mod sidebar;
 mod toasts;
 mod toolbar;
 mod transfers;
+mod transfers_panel;
+
+pub(super) use transfers_panel::TransfersPanel;

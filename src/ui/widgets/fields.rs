@@ -115,7 +115,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
         })
         .collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(total, 26.0), Sense::hover());
+    let (rect, control) = ui.allocate_exact_size(vec2(total, 26.0), Sense::hover());
     let track = if p.dark {
         Color32::from_rgb(52, 52, 55)
     } else {
@@ -124,9 +124,10 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
     ui.painter().rect_filled(rect, CornerRadius::same(7), track);
     let mut changed = false;
     let mut x = rect.left() + 2.0;
-    for ((v, label), w) in options.iter().zip(widths) {
+    for (i, ((v, label), w)) in options.iter().zip(widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(w, rect.height() - 4.0));
-        let id = ui.scope_id().with(("seg", label));
+        // Not from the label: one with a count may change in the middle of a click.
+        let id = control.id.with(i);
         let resp = ui.interact(r, id, Sense::click());
         let selected = *value == *v;
         if selected {
